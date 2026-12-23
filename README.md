@@ -96,6 +96,18 @@ A queued response is accepted without inventing a run ID; Stop becomes available
 when the engine binds an active run. POST requests carry idempotency keys and
 are never automatically retried after an ambiguous failure.
 
+Choose Ask, Plan, or Agent in the composer. For a new projectless draft, choosing
+Plan or Agent opens the registered-project picker. Existing threads keep their
+original project, and mode changes are saved as thread defaults. If no projects
+are registered, choose **Add project…** in the picker. Browse for an existing
+local folder or enter a folder path on the engine host, then select **Add project**
+to register it and select it for the draft. This registers an existing folder;
+it does not create a directory or initialize a Git repository.
+The sidebar's Filters menu filters active and archived threads by project and by
+creation or update date (today, seven days, or thirty days), sorted newest first
+on the selected date field. Filters apply to the loaded thread list and reset on
+app restart. Title and content search remain pending.
+
 ## Verify
 
 ```powershell

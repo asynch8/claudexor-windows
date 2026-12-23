@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Windows.Data;
 
 namespace Claudexor.Windows.Presentation;
 
@@ -21,6 +22,9 @@ public sealed class ThreadRow(string id, string title, string project, string st
     public string Project { get; } = project;
     public string State { get => currentState; set => Set(ref currentState, value); }
     public string? Root { get; } = root;
+    public DateTimeOffset? CreatedAt { get; init; }
+    private DateTimeOffset? updatedAt;
+    public DateTimeOffset? UpdatedAt { get => updatedAt; set => Set(ref updatedAt, value); }
     public int TurnCount { get => turnCount; set { Set(ref turnCount, value); Notify(nameof(Subtitle)); } }
     public string Subtitle => $"{Project} · {TurnCount} turn{(TurnCount == 1 ? "" : "s")}";
     public ObservableCollection<TurnRow> Turns { get; } = [];
@@ -51,6 +55,34 @@ public sealed class WorkspaceModel : Observable
     public ObservableCollection<ThreadRow> Archived { get; } = [];
     public ObservableCollection<ThreadRow> Trash { get; } = [];
     public ObservableCollection<string> Projects { get; } = ["No project"];
+    public ListCollectionView VisibleThreads { get; }
+    public ListCollectionView VisibleArchived { get; }
+    private string? filterProject;
+    public string? FilterProject { get => filterProject; set { Set(ref filterProject, value); RefreshFilters(); } }
+    private string dateField = "Updated", dateRange = "Any time";
+    public string DateField { get => dateField; set { Set(ref dateField, value); RefreshFilters(); } }
+    public string DateRange { get => dateRange; set { Set(ref dateRange, value); RefreshFilters(); } }
+    public bool NoVisibleThreads => VisibleThreads.IsEmpty;
+    public string FilterSummary => $"{FilterProject ?? "All projects"} · {DateField.ToLowerInvariant()} · {DateRange}";
+    public void RefreshFilters()
+    {
+        foreach (var view in new[] { VisibleThreads, VisibleArchived })
+        {
+            view.SortDescriptions.Clear();
+            view.SortDescriptions.Add(new(DateField == "Created" ? nameof(ThreadRow.CreatedAt) : nameof(ThreadRow.UpdatedAt), ListSortDirection.Descending));
+            view.Refresh();
+        }
+        Notify(nameof(NoVisibleThreads)); Notify(nameof(FilterSummary));
+    }
+    private bool MatchesThread(object item)
+    {
+        var row = (ThreadRow)item;
+        if (FilterProject is not null && (row.Root ?? row.Project) != FilterProject) return false;
+        if (DateRange == "Any time") return true;
+        var date = DateField == "Created" ? row.CreatedAt : row.UpdatedAt;
+        var cutoff = DateRange == "Today" ? new DateTimeOffset(DateTime.Today) : DateTimeOffset.Now.AddDays(DateRange == "Last 7 days" ? -7 : -30);
+        return date >= cutoff;
+    }
     private ThreadRow? selected;
     public ThreadRow? Selected
     {
@@ -115,6 +147,10 @@ public sealed class WorkspaceModel : Observable
 
     public WorkspaceModel(bool preview)
     {
+        VisibleThreads = new(Threads) { Filter = MatchesThread };
+        VisibleArchived = new(Archived) { Filter = MatchesThread };
+        Threads.CollectionChanged += (_, _) => RefreshFilters();
+        Archived.CollectionChanged += (_, _) => RefreshFilters();
         IsPreview = preview;
         if (!preview) return;
         AccountUsage.Add(new("Codex · primary", "28% used", 28, "Preview · 72% remaining"));
@@ -152,11 +188,12 @@ public sealed class WorkspaceModel : Observable
         var text = Prompt.Trim();
         if (Selected is null)
         {
-            var thread = new ThreadRow(Guid.NewGuid().ToString(), text.Length > 48 ? text[..48] + "…" : text, Project);
+            var thread = new ThreadRow(Guid.NewGuid().ToString(), text.Length > 48 ? text[..48] + "…" : text, Project) { CreatedAt = DateTimeOffset.Now, UpdatedAt = DateTimeOffset.Now };
             Threads.Insert(0, thread); Selected = thread;
         }
         Selected.Turns.Add(new() { Prompt = text, Answer = "This is a local UI preview. No agent was run. Restart without -Preview to connect to the engine and send real turns.", Harness = Harness, Receipt = "Preview  ·  No execution", Activity = "No engine request was made." });
         Selected.TurnCount = Selected.Turns.Count; Prompt = "";
+        Selected.UpdatedAt = DateTimeOffset.Now; RefreshFilters();
         Notify(nameof(HasConversation)); Notify(nameof(IsEmpty)); Notify(nameof(Subtitle));
     }
     public void RefreshSelection() { Notify(nameof(Turns)); Notify(nameof(HasConversation)); Notify(nameof(IsEmpty)); Notify(nameof(Title)); Notify(nameof(Subtitle)); Notify(nameof(CanSend)); }

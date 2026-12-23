@@ -3,6 +3,27 @@
 Planeringsunderlag baserat på läst Windowskod och den lokala originalklienten.
 Status nedan är kodgranskad, inte verifierad mot en körande daemon.
 
+## Levererat i detta steg
+
+- **Lägesval:** Ask, Plan och Agent kan väljas i composern. Plan/Agent öppnar
+  projektväljaren när ett nytt utkast saknar projekt. Lägesändringar på befintliga
+  trådar sparas som standardvärden via daemonens tråd-API.
+- **PROJ-01, delvis:** **Add project…** registrerar en befintlig katalog via
+  `POST /v2/projects` och väljer projektet direkt för utkastet. Lokal mappväljare
+  och manuell värdsökväg stöds. Befintliga trådar behåller sitt projekt.
+  Skapa katalog/Git-repo, relink, projektborttagning och byte av workspace återstår.
+- **NAV-01, delvis:** aktiva och arkiverade trådar kan filtreras på projektets
+  rotsökväg samt skapad/uppdaterad tid: idag, senaste 7 eller 30 dagar, eller
+  alla datum. Sortering är fallande på valt datumfält. Filtren gäller inlästa
+  trådar och sparas inte vid omstart. Titel-/innehållssökning, mappar och export
+  återstår.
+- **Verifiering:** Release-build, 27 HTTP-kontrakttester samt 71 WPF-/exekverings-
+  och konto-fixturekontroller passerade. Projektregistreringens payload, headers,
+  idempotensnyckel och svar valideras i kontrakttest. Filter testas för datum,
+  tomma resultat och identiska mappnamn med olika rötter. Riktigt daemonprov av
+  projektregistrering och lägesbyte återstår; detta stänger inte FLOW-01:s
+  strukturerade agentfrågor eller godkänn/implementera-plan-flöde.
+
 ## Utgångsläge och referens
 
 Windowsklienten har daemonanslutning, trådar, sändning/stopp, återanslutande
@@ -34,12 +55,12 @@ P2 = därefter. Storlek S/M/L är relativ komplexitet, inte ett tidslöfte.
 | FLOW-01 | P0 | Strukturerade agentfrågor, svar och planåtgärder enligt daemonens kontrakt | En tur som väntar på användaren går att fortsätta från klienten | L |
 | WORK-01 | P1 | Riktiga Changes, diffar, Artifacts och Evidence | Användaren kan granska faktisk output, öppna och spara tillåtna artefakter | L |
 | WORK-02 | P1 | Review/apply enligt motorns stödda arbetsflöde | Ändringar kan granskas och appliceras med synligt resultat och felhantering | L |
-| PROJ-01 | P1 | Registrera och hantera projekt; projekt-/workspaceval | Nytt projekt kan användas utan separat CLI-arbete; värdens sökvägar respekteras | M |
+| PROJ-01 | P1 | **Delvis levererat:** registrering och projektval; hantering/workspace återstår | Nytt projekt kan användas utan separat CLI-arbete; värdens sökvägar respekteras | M |
 | OPT-01 | P1 | Modell-/effortkatalog, fulla lägesspecifika alternativ, best-of-bredd och sticky harnesspool | UI visar stödda val och skickar korrekt kontrakt för valt läge | L |
 | SET-01 | P1 | Läsa och skriva routing, budget och harnessstandarder | Omstart visar sparade servervärden; valideringsfel lämnar UI konsekvent | L |
 | ACC-01 | P2 | Kontoborttagning, policy för automatisk växling, återstående setup-paritet | Kontots livscykel och routingpolicy går att hantera från appen | M |
 | CHAT-01 | P1 | Markdown med tabeller/länkar, kopiering av svar/kod och bildvisning | Vanliga agentsvar är läsbara och kopierbara; stora svar blockerar inte UI | M |
-| NAV-01 | P2 | Sökning, mappar, filter och export av konversation | En äldre tråd går att hitta och exportera; lokalt sökindex införs bara vid behov | M |
+| NAV-01 | P2 | **Delvis levererat:** projekt-/datumfilter; sökning, mappar och export återstår | En äldre tråd går att hitta och exportera; lokalt sökindex införs bara vid behov | M |
 | WIN-01 | P1 | Tangentbordsflöde, fokus, skärmläsarstöd, DPI och mikrofonfel | Kärnflöden fungerar utan mus och på vanlig Windows-skalning | M |
 | DIST-01 | P1 | Installation, beroendekontroll, diagnostik och versionsinformation | Ren Windowsinstallation kan starta klient och ansluta enligt dokumentationen | L |
 | CAP-01 | P2 | Skärmbild/region som bilaga | Fångad bild kan granskas och tas bort före sändning | M |

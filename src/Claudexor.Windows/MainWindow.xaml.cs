@@ -100,7 +100,7 @@ public partial class MainWindow : Window
                 if (id is null) continue;
                 var root = Text(item, "repoRoot");
                 var row = new ThreadRow(id, Text(item, "title") ?? "Untitled thread", FolderName(root), Text(item, "state") ?? "active", root)
-                { TurnCount = item.TryGetProperty("runIds", out var ids) && ids.ValueKind == JsonValueKind.Array ? ids.GetArrayLength() : 0 };
+                { CreatedAt = Timestamp(item, "createdAt"), UpdatedAt = Timestamp(item, "updatedAt"), TurnCount = item.TryGetProperty("runIds", out var ids) && ids.ValueKind == JsonValueKind.Array ? ids.GetArrayLength() : 0 };
                 if (Text(item, "trashedAt") is not null) Model.Trash.Add(row);
                 else if (row.State == "closed") Model.Archived.Add(row);
                 else Model.Threads.Add(row);
@@ -135,6 +135,9 @@ public partial class MainWindow : Window
     {
         navigationVersion++;
         if (e.AddedItems.Count > 0 && e.AddedItems[0] is ThreadRow selectedRow) Model.Selected = selectedRow;
+        else return;
+        if (!Model.IsPreview && Model.Selected is { } selectedProject)
+            Model.Project = projects.FirstOrDefault(p => p.Value.Root == selectedProject.Root).Key ?? selectedProject.Project;
         if (Model.IsPreview) { ConversationScroll.ScrollToTop(); RenderWorkspace(); return; }
         loadingThread?.Cancel();
         Model.ActiveRunId = null;
@@ -153,6 +156,11 @@ public partial class MainWindow : Window
             var detail = await client.ReadThreadAsync(row.Id, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(Model.Selected, row)) return;
+            if (detail.TryGetProperty("thread", out var currentThread))
+            {
+                row.UpdatedAt = Timestamp(currentThread, "updatedAt");
+                Model.RefreshFilters();
+            }
             if (first && detail.TryGetProperty("thread", out var sticky))
             {
                 optionValues.Clear();
@@ -254,6 +262,7 @@ public partial class MainWindow : Window
     }
 
     private static string? Text(JsonElement value, string property) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(property, out var result) && result.ValueKind == JsonValueKind.String ? result.GetString() : null;
+    private static DateTimeOffset? Timestamp(JsonElement value, string property) => DateTimeOffset.TryParse(Text(value, property), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var date) ? date : null;
     private static string FolderName(string? root) => string.IsNullOrEmpty(root) ? "No project" : root.TrimEnd('/', '\\').Split('/', '\\').Last();
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void Maximize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -311,11 +320,55 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
     private void Appearance_Click(object sender, RoutedEventArgs e) => Menu((Button)sender, ["Light", "Dark", "System"], Appearance.Mode, Appearance.Apply);
-    private void Mode_Click(object sender, RoutedEventArgs e) => Menu((Button)sender, ["Ask", "Plan", "Agent"], Model.Mode, value => Model.Mode = value, value => value == "Ask" || Model.HasProject);
+    private void Mode_Click(object sender, RoutedEventArgs e) => Menu((Button)sender, ["Ask", "Plan", "Agent"], Model.Mode, async value =>
+    {
+        if (value != "Ask" && !Model.HasProject)
+        {
+            if (Model.Selected is not null)
+            {
+                Model.Status = "Plan and Agent need a project. Start a new thread and choose a project.";
+                return;
+            }
+            Model.Status = $"Choose a project for {value} mode.";
+            ShowProjectMenu((Button)sender, value);
+            return;
+        }
+        await ChangeThreadDefaultAsync("mode", value.ToLowerInvariant(), () => Model.Mode = value);
+    }, _ => !Model.Loading && !Model.Submitting);
     private void Project_Click(object sender, RoutedEventArgs e)
     {
         if (Model.Selected is not null) { Model.Status = "A thread keeps its original project. Start a new thread to choose another."; return; }
-        Menu((Button)sender, Model.Projects, Model.Project, value => { Model.Project = value; Model.Mode = Model.HasProject ? "Agent" : "Ask"; });
+        ShowProjectMenu((Button)sender);
+    }
+    private void ThreadFilters_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = (Button)sender, Placement = PlacementMode.Bottom };
+        var projectMenu = new MenuItem { Header = "Project" };
+        var choices = new Dictionary<string, string?> { ["All projects"] = null, ["No project"] = "No project" };
+        foreach (var project in projects.Values) choices[project.Name + " — " + project.Root] = project.Root;
+        if (Model.IsPreview) foreach (var project in Model.Projects.Where(p => p != "No project")) choices[project] = project;
+        foreach (var row in Model.Threads.Concat(Model.Archived).Where(r => r.Root is not null)) choices.TryAdd(row.Root!, row.Root);
+        foreach (var choice in choices)
+        {
+            var item = new MenuItem { Header = choice.Key, IsCheckable = true, IsChecked = Model.FilterProject == choice.Value };
+            item.Click += (_, _) => Model.FilterProject = choice.Value; projectMenu.Items.Add(item);
+        }
+        menu.Items.Add(projectMenu);
+        AddChoices("Date / sort by", ["Updated", "Created"], Model.DateField, value => Model.DateField = value);
+        AddChoices("Date range", ["Any time", "Today", "Last 7 days", "Last 30 days"], Model.DateRange, value => Model.DateRange = value);
+        var reset = new MenuItem { Header = "Reset filters" };
+        reset.Click += (_, _) => { Model.FilterProject = null; Model.DateField = "Updated"; Model.DateRange = "Any time"; };
+        menu.Items.Add(reset); menu.IsOpen = true;
+        void AddChoices(string header, string[] values, string selected, Action<string> pick)
+        {
+            var parent = new MenuItem { Header = header };
+            foreach (var value in values)
+            {
+                var item = new MenuItem { Header = value, IsCheckable = true, IsChecked = value == selected };
+                item.Click += (_, _) => pick(value); parent.Items.Add(item);
+            }
+            menu.Items.Add(parent);
+        }
     }
     private void Harness_Click(object sender, RoutedEventArgs e) => Menu((Button)sender, ["Auto", "Codex", "Claude", "Cursor", "OpenCode", "Antigravity"], Model.Harness, async value => await ChangeThreadDefaultAsync("primaryHarness", value switch { "Auto" => null, "Antigravity" => "agy", _ => value.ToLowerInvariant() }, () => { Model.Harness = value; Model.AccountId = null; Model.Account = "Automatic"; }));
     private void Account_Click(object sender, RoutedEventArgs e)

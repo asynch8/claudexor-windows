@@ -33,15 +33,17 @@
             <Border Margin="10,10,0,10" Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Stroke}" BorderThickness="1" CornerRadius="22">
                 <Grid Margin="0,4,0,0">
                     <Grid.RowDefinitions><RowDefinition Height="42" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                    <TextBlock Text="Threads" FontWeight="SemiBold" Margin="12,12,0,0" />
+                    <DockPanel Margin="12,4,8,4"><Button DockPanel.Dock="Right" Content="Filters" Click="ThreadFilters_Click" ToolTip="{Binding FilterSummary}" AutomationProperties.Name="Thread filters" /><TextBlock Text="Threads" FontWeight="SemiBold" VerticalAlignment="Center" /></DockPanel>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="5,0">
-                            <ListBox x:Name="ThreadList" ItemsSource="{Binding Threads}" SelectedItem="{Binding Selected, Mode=OneWay}" SelectionChanged="Thread_SelectionChanged" AutomationProperties.Name="Threads">
+                            <TextBlock Text="{Binding FilterSummary}" Style="{StaticResource Caption}" Margin="8,0,8,8" TextWrapping="Wrap" />
+                            <ListBox x:Name="ThreadList" ItemsSource="{Binding VisibleThreads}" SelectedItem="{Binding Selected, Mode=OneWay}" SelectionChanged="Thread_SelectionChanged" AutomationProperties.Name="Threads">
                                 <ListBox.ItemTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Subtitle}" Style="{StaticResource Caption}" Margin="0,3,0,0" /></StackPanel></DataTemplate></ListBox.ItemTemplate>
                             </ListBox>
                             <StackPanel x:Name="NoThreads" Margin="16,60" Visibility="Collapsed"><c:Symbol Kind="chat" Width="30" Height="30" Stroke="{DynamicResource Secondary}" /><TextBlock Text="No threads yet" HorizontalAlignment="Center" FontWeight="SemiBold" Margin="0,12,0,6" /><TextBlock Text="Start a thread to work conversationally: plan, continue, race, review, apply — one conversation." Foreground="{DynamicResource Secondary}" TextAlignment="Center" TextWrapping="Wrap" FontSize="12" /></StackPanel>
                             <Button x:Name="ArchiveButton" Click="Archive_Click" HorizontalContentAlignment="Left" Margin="0,16,0,0"><StackPanel Orientation="Horizontal"><c:Symbol Kind="archive" Width="14" Height="14" Stroke="{DynamicResource Secondary}" /><TextBlock Text="Archived" Foreground="{DynamicResource Secondary}" Margin="8,0" /><TextBlock x:Name="ArchiveChevron" Text="›" Foreground="{DynamicResource Secondary}" /></StackPanel></Button>
-                            <ListBox x:Name="ArchivedList" ItemsSource="{Binding Archived}" DisplayMemberPath="Title" Visibility="Collapsed" SelectionChanged="Archived_SelectionChanged" />
+                            <TextBlock Text="No matching active threads" Style="{StaticResource Caption}" Margin="12,16" Visibility="{Binding NoVisibleThreads, Converter={StaticResource Visible}}" />
+                            <ListBox x:Name="ArchivedList" ItemsSource="{Binding VisibleArchived}" DisplayMemberPath="Title" Visibility="Collapsed" SelectionChanged="Archived_SelectionChanged" />
                             <Button Click="Trash_Click" HorizontalContentAlignment="Left"><StackPanel Orientation="Horizontal"><c:Symbol Kind="trash" Width="14" Height="14" Stroke="{DynamicResource Secondary}" /><TextBlock Text="Trash" Foreground="{DynamicResource Secondary}" Margin="8,0" /><TextBlock Text="›" Foreground="{DynamicResource Secondary}" /></StackPanel></Button>
                             <TextBlock x:Name="TrashHint" Text="Trash is empty" Foreground="{DynamicResource Secondary}" Margin="29,4,0,10" FontSize="12" Visibility="Collapsed" />
                         </StackPanel>
