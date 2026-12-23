@@ -1,0 +1,18 @@
+{
+  "node_modules/@claudexor/cli/dist/codex-quota-source.js": {
+    "stock": "07f27709141363a34bd39acc125b2f6bd6d87af80c5d605c6e85eb8b9d430d0c",
+    "patched": "ef6799f6bd35ea9a9978e572ac6dde5ddccb170cf69656ad0dcb6d2a91f4a884"
+  },
+  "node_modules/@claudexor/core/dist/proc.js": {
+    "stock": "98d7e71fa17387177e388443087228e6dd9acf4c7d38b2418831139d0f4ad204",
+    "patched": "7b2243b8b51576e9d419982d15c09d5a94f96f8ced5f90fdb1ef254904d5b3e4"
+  },
+  "node_modules/@claudexor/harness-codex/dist/effort-probe.js": {
+    "stock": "3b2e05434daaf0387fdb1ac70c561c540f289d803bc963a75211514f5b0b5c68",
+    "patched": "da791cddc01a325d0b0d92b95097ac60fb9304a75f78ad67c1fb79a907fccf34"
+  },
+  "node_modules/@claudexor/harness-codex/dist/app-server-run.js": {
+    "stock": "94cbf9f3fa563484ac46e8481bd48c9427fb55b06b43eef54a2dc5f5ca31d5c6",
+    "patched": "8f6cf6ac554e0f7f795520e1aaaa0f4c97a6de17e71e39d7939c189fdc1c2b24"
+  }
+}
