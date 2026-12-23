@@ -56,6 +56,7 @@ public partial class MainWindow
                 var currentDraft = Model.Prompt;
                 Model.Selected = row; Model.Prompt = currentDraft;
                 ThreadList.SelectedItem = row;
+                if (!Model.VisibleThreads.Contains(row)) _ = LoadThreadAsync(row);
                 NoThreads.Visibility = Visibility.Collapsed;
             }
             if (!ReferenceEquals(gateway, client)) return;

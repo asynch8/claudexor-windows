@@ -98,7 +98,8 @@ are never automatically retried after an ambiguous failure.
 
 Choose Ask, Plan, or Agent in the composer. For a new projectless draft, choosing
 Plan or Agent opens the registered-project picker. Existing threads keep their
-original project, and mode changes are saved as thread defaults. If no projects
+original project. Mode changes apply to subsequent turns while the thread stays
+open; reopening a thread restores its engine default. If no projects
 are registered, choose **Add project…** in the picker. Browse for an existing
 local folder or enter a folder path on the engine host, then select **Add project**
 to register it and select it for the draft. This registers an existing folder;

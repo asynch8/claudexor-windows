@@ -60,6 +60,11 @@ internal static class UiSmokeChecks
         liveModel.FilterProject = "/missing";
         Check(liveModel.NoVisibleThreads, "Empty filtered results have a visible empty state");
         liveModel.FilterProject = null; liveModel.Threads.Clear();
+        var resets = 0;
+        ((System.Collections.Specialized.INotifyCollectionChanged)liveModel.VisibleThreads).CollectionChanged += (_, e) => { if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) resets++; };
+        liveModel.Threads.Add(older); liveModel.Threads.Add(newer);
+        Check(resets == 0 && !liveModel.NoVisibleThreads, "Adding threads updates the sorted view incrementally without full resets");
+        liveModel.Threads.Clear();
         Check(!liveModel.CanSend, "Offline mode cannot submit a turn");
         liveModel.Ready = true;
         Check(liveModel.CanSend, "Connected mode enables turn submission");

@@ -7,7 +7,8 @@ Status nedan är kodgranskad, inte verifierad mot en körande daemon.
 
 - **Lägesval:** Ask, Plan och Agent kan väljas i composern. Plan/Agent öppnar
   projektväljaren när ett nytt utkast saknar projekt. Lägesändringar på befintliga
-  trådar sparas som standardvärden via daemonens tråd-API.
+  trådar skickas som lägesval per tur; återöppning återställer motorns standard.
+  Daemonens PATCH-kontrakt stöder inte sparat lägesbyte.
 - **PROJ-01, delvis:** **Add project…** registrerar en befintlig katalog via
   `POST /v2/projects` och väljer projektet direkt för utkastet. Lokal mappväljare
   och manuell värdsökväg stöds. Befintliga trådar behåller sitt projekt.
@@ -17,10 +18,13 @@ Status nedan är kodgranskad, inte verifierad mot en körande daemon.
   alla datum. Sortering är fallande på valt datumfält. Filtren gäller inlästa
   trådar och sparas inte vid omstart. Titel-/innehållssökning, mappar och export
   återstår.
-- **Verifiering:** Release-build, 27 HTTP-kontrakttester samt 71 WPF-/exekverings-
+- **Verifiering:** Release-build, 27 HTTP-kontrakttester samt 82 WPF-/exekverings-
   och konto-fixturekontroller passerade. Projektregistreringens payload, headers,
   idempotensnyckel och svar valideras i kontrakttest. Filter testas för datum,
-  tomma resultat och identiska mappnamn med olika rötter. Riktigt daemonprov av
+  tomma resultat och identiska mappnamn med olika rötter. Regressionstester täcker
+  dold nyskapad tråd med output/Stop, lägesval utan PATCH, återställningens
+  tidsstämpel, inkrementell sortering och bevarat utkast vid listuppdatering.
+  Riktigt daemonprov av
   projektregistrering och lägesbyte återstår; detta stänger inte FLOW-01:s
   strukturerade agentfrågor eller godkänn/implementera-plan-flöde.
 

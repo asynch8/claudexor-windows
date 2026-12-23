@@ -68,9 +68,16 @@ public sealed class WorkspaceModel : Observable
     {
         foreach (var view in new[] { VisibleThreads, VisibleArchived })
         {
-            view.SortDescriptions.Clear();
-            view.SortDescriptions.Add(new(DateField == "Created" ? nameof(ThreadRow.CreatedAt) : nameof(ThreadRow.UpdatedAt), ListSortDirection.Descending));
-            view.Refresh();
+            var property = DateField == "Created" ? nameof(ThreadRow.CreatedAt) : nameof(ThreadRow.UpdatedAt);
+            if (view.SortDescriptions.Count != 1 || view.SortDescriptions[0].PropertyName != property)
+            {
+                using (view.DeferRefresh())
+                {
+                    view.SortDescriptions.Clear();
+                    view.SortDescriptions.Add(new(property, ListSortDirection.Descending));
+                }
+            }
+            else view.Refresh();
         }
         Notify(nameof(NoVisibleThreads)); Notify(nameof(FilterSummary));
     }
@@ -149,8 +156,8 @@ public sealed class WorkspaceModel : Observable
     {
         VisibleThreads = new(Threads) { Filter = MatchesThread };
         VisibleArchived = new(Archived) { Filter = MatchesThread };
-        Threads.CollectionChanged += (_, _) => RefreshFilters();
-        Archived.CollectionChanged += (_, _) => RefreshFilters();
+        RefreshFilters();
+        ((System.Collections.Specialized.INotifyCollectionChanged)VisibleThreads).CollectionChanged += (_, _) => Notify(nameof(NoVisibleThreads));
         IsPreview = preview;
         if (!preview) return;
         AccountUsage.Add(new("Codex · primary", "28% used", 28, "Preview · 72% remaining"));

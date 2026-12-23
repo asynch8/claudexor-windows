@@ -19,8 +19,13 @@ public partial class MainWindow
         {
             var patch = new Dictionary<string, string?> { [key] = wireValue };
             if (key == "primaryHarness") patch["credentialProfileId"] = null;
-            await client.UpdateThreadAsync(row.Id, patch, lifetime.Token);
-            if (ReferenceEquals(Model.Selected, row) && ReferenceEquals(gateway, client)) apply();
+            var result = await client.UpdateThreadAsync(row.Id, patch, lifetime.Token);
+            if (ReferenceEquals(gateway, client))
+            {
+                row.UpdatedAt = Timestamp(result, "updatedAt") ?? row.UpdatedAt;
+                Model.RefreshFilters();
+                if (ReferenceEquals(Model.Selected, row)) apply();
+            }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (ex is GatewayException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
@@ -58,6 +63,7 @@ public partial class MainWindow
             var state = Text(result, "state") ?? throw new GatewayException("The engine returned an invalid thread state.");
             var wasSelected = ReferenceEquals(Model.Selected, row);
             row.Title = Text(result, "title") ?? row.Title; row.State = state;
+            row.UpdatedAt = Timestamp(result, "updatedAt") ?? row.UpdatedAt;
             Model.Threads.Remove(row); Model.Archived.Remove(row); Model.Trash.Remove(row);
             if (Text(result, "trashedAt") is not null) Model.Trash.Insert(0, row);
             else if (state == "closed") Model.Archived.Insert(0, row);

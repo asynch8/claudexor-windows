@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     private GatewayClient? gateway;
     private CancellationTokenSource? connection;
     private CancellationTokenSource? loadingThread;
+    private ThreadRow? loadingRow;
     private Popup? popup;
     private SettingsWindow? settings;
     private AccountsWindow? accountsWindow;
@@ -131,18 +132,24 @@ public partial class MainWindow : Window
         finally { candidate?.Dispose(); if (ReferenceEquals(connection, cts)) connection = null; }
     }
 
-    private async void Thread_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void Thread_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (e.AddedItems.Count > 0 && e.AddedItems[0] is ThreadRow selectedRow)
+            _ = LoadThreadAsync(selectedRow);
+    }
+
+    private async Task LoadThreadAsync(ThreadRow selectedRow)
+    {
+        if (ReferenceEquals(loadingRow, selectedRow) && loadingThread is not null && !loadingThread.IsCancellationRequested) return;
         navigationVersion++;
-        if (e.AddedItems.Count > 0 && e.AddedItems[0] is ThreadRow selectedRow) Model.Selected = selectedRow;
-        else return;
+        Model.Selected = selectedRow;
         if (!Model.IsPreview && Model.Selected is { } selectedProject)
             Model.Project = projects.FirstOrDefault(p => p.Value.Root == selectedProject.Root).Key ?? selectedProject.Project;
         if (Model.IsPreview) { ConversationScroll.ScrollToTop(); RenderWorkspace(); return; }
         loadingThread?.Cancel();
         Model.ActiveRunId = null;
         if (Model.Selected is not { } row || gateway is not { } client) return;
-        using var cts = new CancellationTokenSource(); loadingThread = cts;
+        using var cts = new CancellationTokenSource(); loadingThread = cts; loadingRow = row;
         using var updates = new SemaphoreSlim(0, 1);
         var streaming = new HashSet<string>();
         var monitors = new List<Task>();
@@ -158,8 +165,8 @@ public partial class MainWindow : Window
             if (!ReferenceEquals(Model.Selected, row)) return;
             if (detail.TryGetProperty("thread", out var currentThread))
             {
-                row.UpdatedAt = Timestamp(currentThread, "updatedAt");
-                Model.RefreshFilters();
+                var updated = Timestamp(currentThread, "updatedAt");
+                if (row.UpdatedAt != updated) { row.UpdatedAt = updated; Model.RefreshFilters(); }
             }
             if (first && detail.TryGetProperty("thread", out var sticky))
             {
@@ -257,7 +264,7 @@ public partial class MainWindow : Window
         {
             cts.Cancel();
             await Task.WhenAll(monitors);
-            if (ReferenceEquals(loadingThread, cts)) { loadingThread = null; Model.Loading = false; }
+            if (ReferenceEquals(loadingThread, cts)) { loadingThread = null; loadingRow = null; Model.Loading = false; }
         }
     }
 
@@ -320,7 +327,7 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
     private void Appearance_Click(object sender, RoutedEventArgs e) => Menu((Button)sender, ["Light", "Dark", "System"], Appearance.Mode, Appearance.Apply);
-    private void Mode_Click(object sender, RoutedEventArgs e) => Menu((Button)sender, ["Ask", "Plan", "Agent"], Model.Mode, async value =>
+    private void Mode_Click(object sender, RoutedEventArgs e) => Menu((Button)sender, ["Ask", "Plan", "Agent"], Model.Mode, value =>
     {
         if (value != "Ask" && !Model.HasProject)
         {
@@ -333,8 +340,13 @@ public partial class MainWindow : Window
             ShowProjectMenu((Button)sender, value);
             return;
         }
-        await ChangeThreadDefaultAsync("mode", value.ToLowerInvariant(), () => Model.Mode = value);
+        SelectTurnMode(value);
     }, _ => !Model.Loading && !Model.Submitting);
+    private void SelectTurnMode(string value)
+    {
+        // PATCH /threads/:id does not accept mode; send it as a turn override.
+        if (!Model.Loading && !Model.Submitting && (value == "Ask" || Model.HasProject)) Model.Mode = value;
+    }
     private void Project_Click(object sender, RoutedEventArgs e)
     {
         if (Model.Selected is not null) { Model.Status = "A thread keeps its original project. Start a new thread to choose another."; return; }
