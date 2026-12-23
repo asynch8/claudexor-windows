@@ -1,0 +1,100 @@
+diff --git a/node_modules/@claudexor/cli/dist/codex-quota-source.js b/node_modules/@claudexor/cli/dist/codex-quota-source.js
+index 6a7f942..42e224c 100644
+--- a/node_modules/@claudexor/cli/dist/codex-quota-source.js
++++ b/node_modules/@claudexor/cli/dist/codex-quota-source.js
+@@ -128,6 +128,7 @@ async function readCodexCandidate(subjectId, codexHome, baseEnv, bin, start = sp
+     });
+     const command = prepareHarnessCommand(bin ?? CODEX_BIN, invocation.args, invocation.env);
+     const child = start(command.binary, command.args, {
++        windowsHide: true,
+         stdio: ["pipe", "pipe", "pipe"],
+         env: command.env,
+     });
+diff --git a/node_modules/@claudexor/core/dist/proc.js b/node_modules/@claudexor/core/dist/proc.js
+index 0d8607e..769b70d 100644
+--- a/node_modules/@claudexor/core/dist/proc.js
++++ b/node_modules/@claudexor/core/dist/proc.js
+@@ -23,7 +23,7 @@ export async function* spawnProcess(cmd, args, opts = {}) {
+         // Harnesses spawn grandchildren (shell tools, MCP servers); without this a
+         // cancel/timeout signals only the direct child and grandchildren leak,
+         // keep writing to the worktree, or hang the run forever.
+-        detached: true,
++        detached: process.platform !== "win32",
+     });
+     if (typeof child.pid === "number")
+         registerChildProcess(child.pid, cmd);
+@@ -347,7 +347,7 @@ export async function runCaptureRaw(cmd, args, opts = {}) {
+         env,
+         stdio: ["pipe", "pipe", "pipe"],
+         windowsHide: true,
+-        detached: true,
++        detached: process.platform !== "win32",
+     });
+     if (typeof child.pid === "number")
+         registerChildProcess(child.pid, cmd);
+diff --git a/node_modules/@claudexor/harness-codex/dist/effort-probe.js b/node_modules/@claudexor/harness-codex/dist/effort-probe.js
+index a7ca958..37a79b3 100644
+--- a/node_modules/@claudexor/harness-codex/dist/effort-probe.js
++++ b/node_modules/@claudexor/harness-codex/dist/effort-probe.js
+@@ -170,6 +170,7 @@ export async function probeCodexEfforts(bin, opts = {}) {
+         try {
+             const command = prepareHarnessCommand(bin, ["app-server", "--stdio"], opts.env ?? harnessRuntimeEnv());
+             child = spawn(command.binary, command.args, {
++                windowsHide: true,
+                 stdio: ["pipe", "pipe", "ignore"],
+                 env: command.env,
+             });
+diff --git a/node_modules/@claudexor/harness-codex/dist/app-server-run.js b/node_modules/@claudexor/harness-codex/dist/app-server-run.js
+index 7f24443..36bbcf7 100644
+--- a/node_modules/@claudexor/harness-codex/dist/app-server-run.js
++++ b/node_modules/@claudexor/harness-codex/dist/app-server-run.js
+@@ -23,6 +23,7 @@ export async function* runCodexAppServer(input) {
+     let nextId = 1;
+     let processFailure = null;
+     let processStopped = false;
++    let gracefulShutdown = false;
+     let nativeThreadId = input.spec.resume_session_id ?? null;
+     // Ownership binds a resumed root up front; cancellation RPCs wait for the reply.
+     let threadConfirmed = false;
+@@ -178,8 +179,10 @@ export async function* runCodexAppServer(input) {
+                     };
+                     throw new Error("Codex app-server process termination could not be confirmed");
+                 }
+-                else if (event.type === "exit" && !abort.signal.aborted) {
+-                    throw new Error(`Codex app-server exited before the run completed (code ${event.code ?? "null"})`);
++                else if (event.type === "exit" && !abort.signal.aborted && !(gracefulShutdown && event.code === 0 && event.signal == null)) {
++                    const exitFailure = new Error(`Codex app-server exited before the run completed (code ${event.code ?? "null"})`);
++                    if (gracefulShutdown) processFailure = exitFailure;
++                    else throw exitFailure;
+                 }
+             }
+         }
+@@ -278,8 +281,18 @@ export async function* runCodexAppServer(input) {
+         }
+     };
+     let stopPromise = null;
+-    const stopProcess = () => {
++    const stopProcess = (graceful = false) => {
+         stopPromise ??= (async () => {
++            if (graceful && !abort.signal.aborted && !processStopped) {
++                gracefulShutdown = true;
++                io?.end();
++                let shutdownTimer;
++                try {
++                    await Promise.race([process.catch(() => {}), new Promise(resolve => { shutdownTimer = setTimeout(resolve, 2000); })]);
++                } finally { if (shutdownTimer) clearTimeout(shutdownTimer); }
++                if (processStopped) return;
++                gracefulShutdown = false;
++            }
+             if (!abort.signal.aborted)
+                 abort.abort();
+             io?.end();
+@@ -487,7 +500,7 @@ export async function* runCodexAppServer(input) {
+                 });
+                 if (terminal.reportedError !== null)
+                     harnessReportedError = terminal.reportedError;
+-                await stopProcess();
++                await stopProcess(!cancellation.requested && !systemError && current.threadSettled && !current.goalActive && current.ownedBackground.length === 0);
+                 if (processFailure)
+                     throw processFailure;
+                 for (const event of terminal.events)
