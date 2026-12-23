@@ -135,6 +135,7 @@ public partial class MainWindow
         var attaching = new MainWindow();
         var log = new List<string>();
         var failUpload = true;
+        var uploaded = Array.Empty<byte>();
         var folder = Path.Combine(Path.GetTempPath(), "claudexor-attach-check-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         var png = Path.Combine(folder, "pixel.png"); var pdf = Path.Combine(folder, "spec.pdf");
@@ -151,13 +152,20 @@ public partial class MainWindow
                 case "/v2/uploads":
                     return failUpload ? Response("""{"code":"upload_unavailable"}""", HttpStatusCode.InternalServerError) : Response("""{"uploadId":"upl-1","state":"open","receivedBytes":0,"expectedBytes":1}""", HttpStatusCode.Created);
                 case "/v2/uploads/upl-1/bytes":
-                    var received = (await request.Content!.ReadAsByteArrayAsync(ct)).Length;
-                    return Response($$"""{"uploadId":"upl-1","state":"uploaded","receivedBytes":{{received}},"expectedBytes":{{received}}}""");
-                case "/v2/uploads/upl-1/finalize": return Response("""{"resourceId":"res-1"}""", HttpStatusCode.Created);
+                    uploaded = await request.Content!.ReadAsByteArrayAsync(ct);
+                    // Options edited mid-upload (or by another thread's composer) must not leak into the captured turn.
+                    attaching.optionValues["web"] = "Off"; attaching.optionValues["budget"] = "9";
+                    return Response($$"""{"uploadId":"upl-1","state":"uploaded","receivedBytes":{{uploaded.Length}},"expectedBytes":{{uploaded.Length}}}""");
+                case "/v2/uploads/upl-1/finalize":
+                    var digest = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(uploaded));
+                    return Response($$"""{"resourceId":"res-1","sha256":"{{digest}}"}""", HttpStatusCode.Created);
                 case "/v2/threads": return Response("""{"id":"attached","state":"active"}""");
                 case "/v2/threads/attached/turns":
                     using (var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)))
+                    {
                         Check(body.RootElement.GetProperty("attachments").EnumerateArray().Single().GetProperty("resourceId").GetString() == "res-1", "The turn references the finalized resource, never a path or bytes");
+                        Check(body.RootElement.GetProperty("web").GetString() == "auto" && !body.RootElement.TryGetProperty("paidBudget", out _), "Adding resources keeps the turn captured at Send instead of re-reading options");
+                    }
                     return Response("""{"jobId":"job-1","state":"queued"}""");
                 case "/v2/threads/attached": return Response("""{"thread":{"id":"attached","mode":"ask"},"turns":[]}""");
                 default: throw new InvalidOperationException("Unexpected fixture route: " + path);
@@ -167,14 +175,23 @@ public partial class MainWindow
         {
             attaching.Model.Ready = true;
             Check(!attaching.Model.CanAttach && attaching.Model.AttachHelp.Contains("not loaded"), "Attach stays disabled with a reason until harness manifests load");
-            await attaching.RefreshHarnessesAsync(attaching.gateway);
-            Check(attaching.Model.CanAttach, "A declared image input enables Attach in Auto");
+            // Mirrors ConnectAsync; Settings → Harnesses then reads the snapshot directly, bypassing the composer.
+            attaching.gateway!.HarnessesChanged += attaching.OnHarnessesChanged;
+            var attachNotified = false;
+            attaching.Model.PropertyChanged += (_, e) => attachNotified |= e.PropertyName == nameof(attaching.Model.CanAttach);
+            await attaching.gateway.ReadHarnessesAsync();
+            for (var retry = 0; retry < 50 && !attachNotified; retry++) await Task.Delay(20);
+            Check(attachNotified && attaching.Model.CanAttach, "Any harness snapshot read (including Settings recheck) refreshes and enables Attach");
 
-            var lease = attaching.Model.BeginAttachments();
+            var connection = attaching.Model.BeginAttachments(new object());
+            attaching.Model.FinishAttachments(connection, new([new("image", "image/png", "stale.png", [1])], []), attaching.gateway);
+            Check(!attaching.Model.HasAttachments && !attaching.Model.PreparingAttachments, "A reconnect discards results admitted against the previous engine and releases Send");
+
+            var lease = attaching.Model.BeginAttachments(attaching.gateway);
             Check(!attaching.Model.CanSend && attaching.Model.AttachmentBlocker!.Contains("Wait"), "Preparation blocks Send");
             attaching.Model.Selected = new("elsewhere", "Elsewhere", "No project");
             attaching.Model.Selected = null;
-            attaching.Model.FinishAttachments(lease, new([new("image", "image/png", "late.png", [1])], []));
+            attaching.Model.FinishAttachments(lease, new([new("image", "image/png", "late.png", [1])], []), attaching.gateway);
             Check(!attaching.Model.HasAttachments && !attaching.Model.PreparingAttachments, "A thread switch (even back again) discards late preparation results");
 
             await attaching.StageAttachmentsAsync([AttachmentSource.File(png), AttachmentSource.File(pdf)]);

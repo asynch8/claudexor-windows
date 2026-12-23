@@ -26,7 +26,8 @@ public sealed partial class GatewayClient
 
         var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(attachment.Data));
         var resource = await SendAsync<UploadedResource>(HttpMethod.Post, path + "/finalize", new { expectedSha256 = digest }, ct, HttpStatusCode.Created);
-        if (string.IsNullOrWhiteSpace(resource.ResourceId) || (resource.Sha256 is not null && resource.Sha256 != digest))
+        // ControlResource requires sha256; a missing or different digest means the bytes were not verified.
+        if (string.IsNullOrWhiteSpace(resource.ResourceId) || resource.Sha256 != digest)
             throw new GatewayException("The daemon returned an invalid attachment resource.");
         return new(resource.ResourceId);
     }

@@ -19,6 +19,8 @@ public sealed partial class GatewayClient
 {
     // Display only. Login always verifies the current daemon state before a mutation.
     public HarnessSnapshot? LastHarnesses { get; private set; }
+    /// <summary>Raised after every successful read, whichever surface (composer, Settings, accounts) requested it.</summary>
+    public event Action<GatewayClient>? HarnessesChanged;
 
     public async Task<HarnessReadiness> RequireLoginReadinessAsync(string id, CancellationToken ct = default)
     {
@@ -32,6 +34,8 @@ public sealed partial class GatewayClient
         var snapshot = await SendAsync<HarnessSnapshot>(HttpMethod.Get, "v2/harnesses" + (fresh ? "?fresh=true" : ""), null, ct);
         if (snapshot.Harnesses is null || snapshot.Harnesses.Any(h => h is null || string.IsNullOrWhiteSpace(h.Id)))
             throw new GatewayException("The engine returned an invalid harness readiness snapshot.");
-        return LastHarnesses = snapshot;
+        LastHarnesses = snapshot;
+        HarnessesChanged?.Invoke(this);
+        return snapshot;
     }
 }

@@ -24,12 +24,12 @@ public partial class MainWindow
 
     private async Task RefreshHarnessesAsync(GatewayClient client)
     {
+        // A successful read notifies the composer through HarnessesChanged.
         try { await client.ReadHarnessesAsync(ct: lifetime.Token); }
         catch (Exception ex) when (ex is GatewayException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
         {
             // Without manifest truth Attach stays disabled and explains why.
         }
-        if (ReferenceEquals(client, gateway)) Model.RefreshAttachments();
     }
 
     private void Attach_Click(object sender, RoutedEventArgs e)
@@ -45,13 +45,18 @@ public partial class MainWindow
         if (sources.Count == 0) return;
         if (!Model.CanAttach) { Model.AttachmentNotice = Model.AttachHelp; return; }
         var context = CurrentAttachmentContext();
-        var lease = Model.BeginAttachments();
+        // Admission used this connection's manifests; a reconnect meanwhile discards the result.
+        var lease = Model.BeginAttachments(gateway);
         var existing = Model.AttachmentDescriptors;
         AttachmentStagingResult? staged = null;
         try { staged = await Task.Run(() => AttachmentStager.Stage(sources, existing, context.ExplicitPool, context.Lanes, lease.Token), lease.Token); }
         catch (OperationCanceledException) { }
-        Model.FinishAttachments(lease, staged);
+        Model.FinishAttachments(lease, staged, gateway);
     }
+
+    // Settings → Harnesses and account checks read harnesses directly; every snapshot must reach the composer.
+    private void OnHarnessesChanged(GatewayClient client) =>
+        Dispatcher.BeginInvoke(() => { if (ReferenceEquals(client, gateway)) Model.RefreshAttachments(); });
 
     private void CancelAttachments_Click(object sender, RoutedEventArgs e) => Model.CancelAttachments("Attachment preparation cancelled.");
 

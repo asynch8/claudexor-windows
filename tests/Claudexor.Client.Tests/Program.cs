@@ -531,7 +531,8 @@ var tests = new (string Name, Func<Task> Run)[]
             (2, Json("""{"code":"upload_size_exceeded"}""", HttpStatusCode.RequestEntityTooLarge), "grew larger"),
             (2, Json("""{"uploadId":"u","state":"uploaded","receivedBytes":0,"expectedBytes":1}"""), "complete attachment"),
             (3, Json("""{"code":"resource_digest_mismatch"}""", HttpStatusCode.Conflict), "different attachment bytes"),
-            (3, Json("""{"resourceId":"r","sha256":"sha256:00"}""", HttpStatusCode.Created), "invalid attachment resource")
+            (3, Json("""{"resourceId":"r","sha256":"sha256:00"}""", HttpStatusCode.Created), "invalid attachment resource"),
+            (3, Json("""{"resourceId":"r"}""", HttpStatusCode.Created), "invalid attachment resource")
         };
         foreach (var (step, response, message) in failures)
         {

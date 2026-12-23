@@ -17,7 +17,7 @@ public static class TurnOptions
     {
         var result = new Dictionary<string, object> { ["prompt"] = prompt, ["mode"] = mode, ["access"] = access };
         if (harness is not null) result["primaryHarness"] = harness;
-        if (attachments is { Count: > 0 }) result["attachments"] = attachments.Select(a => new { resourceId = a.ResourceId }).ToArray();
+        AddAttachments(result, attachments);
         result["web"] = options.GetValueOrDefault("web", "Auto").ToLowerInvariant();
         if (options.GetValueOrDefault("auth", "Thread default") is { } auth && auth != "Thread default")
             result["authPreference"] = auth == "API key" ? "api_key" : auth.ToLowerInvariant();
@@ -41,5 +41,11 @@ public static class TurnOptions
             }
         }
         return result;
+    }
+
+    /// <summary>Adds finalized resources to an already captured turn without re-reading mutable composer options.</summary>
+    public static void AddAttachments(Dictionary<string, object> turn, IReadOnlyList<ResourceAttachmentRef>? attachments)
+    {
+        if (attachments is { Count: > 0 }) turn["attachments"] = attachments.Select(a => new { resourceId = a.ResourceId }).ToArray();
     }
 }

@@ -81,6 +81,8 @@ public partial class MainWindow : Window
         connection = cts;
         loadingThread?.Cancel();
         gateway?.Dispose(); gateway = null;
+        // Preparation admitted against the previous engine must not publish into the next one.
+        Model.CancelAttachments();
         Model.Ready = false;
         Model.EngineStatus = "Connecting to engine";
         Model.EngineDetail = "Operational data will appear after the local engine handshake completes.";
@@ -115,6 +117,7 @@ public partial class MainWindow : Window
                 projects[label] = project; Model.Projects.Add(label);
             }
             address = endpoint; token = credential ?? "";
+            candidate.HarnessesChanged += OnHarnessesChanged;
             gateway = candidate; candidate = null;
             Model.Ready = true; Model.EngineStatus = "Connected";
             Model.EngineDetail = $"Engine {snapshot.Handshake.Engine?.Version ?? "unknown"} · Protocol 3 · {address}";

@@ -3,8 +3,8 @@ using Claudexor.Client;
 
 namespace Claudexor.Windows.Presentation;
 
-/// <summary>Captured when preparation starts; it may publish only into the same composer generation and thread.</summary>
-public sealed record AttachmentLease(int Generation, ThreadRow? Target, CancellationToken Token);
+/// <summary>Captured when preparation starts; it may publish only into the same composer generation, thread and engine connection.</summary>
+public sealed record AttachmentLease(int Generation, ThreadRow? Target, object? Connection, CancellationToken Token);
 
 public sealed partial class WorkspaceModel
 {
@@ -42,20 +42,22 @@ public sealed partial class WorkspaceModel
     }.Where(m => !string.IsNullOrEmpty(m))) is { Length: > 0 } message ? message : null;
     public bool HasAttachmentMessage => AttachmentMessage is not null;
 
-    public AttachmentLease BeginAttachments()
+    public AttachmentLease BeginAttachments(object? connection)
     {
         preparingAttachments++; AttachmentNotice = null; RefreshAttachments();
-        return new(attachmentGeneration, Selected, attachmentOperations.Token);
+        return new(attachmentGeneration, Selected, connection, attachmentOperations.Token);
     }
 
-    public bool OwnsAttachments(AttachmentLease lease) => lease.Generation == attachmentGeneration && ReferenceEquals(lease.Target, Selected);
+    public bool OwnsAttachments(AttachmentLease lease, object? connection) =>
+        lease.Generation == attachmentGeneration && ReferenceEquals(lease.Target, Selected) && ReferenceEquals(lease.Connection, connection);
 
     /// <summary>Re-admits against live attachments, so parallel pickers, pastes and drops cannot exceed a count limit.</summary>
-    public void FinishAttachments(AttachmentLease lease, AttachmentStagingResult? staged)
+    public void FinishAttachments(AttachmentLease lease, AttachmentStagingResult? staged, object? connection)
     {
-        if (!OwnsAttachments(lease)) return;
+        // A cancelled generation already reset the counter; any other finished lease releases its slot.
+        if (lease.Generation != attachmentGeneration) return;
         preparingAttachments--;
-        if (staged is not null)
+        if (staged is not null && OwnsAttachments(lease, connection))
         {
             var context = AttachmentContext;
             var publication = AttachmentStager.Revalidate(staged, AttachmentDescriptors, context.ExplicitPool, context.Lanes);

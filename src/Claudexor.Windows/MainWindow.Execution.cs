@@ -47,7 +47,8 @@ public partial class MainWindow
                 if (!ReferenceEquals(gateway, client))
                 { Model.Status = "The engine connection changed during upload. Send again to upload to the current engine."; return; }
                 if (Model.Status.StartsWith("Uploading", StringComparison.Ordinal)) Model.Status = "";
-                turn = TurnOptions.Build(prompt, mode, harness, access, optionValues, references);
+                // Options may have changed (or now belong to another thread); keep the turn captured at Send.
+                TurnOptions.AddAttachments(turn, references);
             }
             if (selected is null)
             {
