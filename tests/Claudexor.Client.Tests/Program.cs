@@ -224,6 +224,27 @@ var tests = new (string Name, Func<Task> Run)[]
         await client.TrashThreadAsync("t"); await client.RestoreThreadAsync("t");
         Equal(3, calls);
     }),
+    ("project registration sends an authenticated idempotent root and validates the reply", async () =>
+    {
+        var calls = 0;
+        using var client = Client(async (request, ct) =>
+        {
+            calls++;
+            Equal(HttpMethod.Post, request.Method);
+            Equal("/v2/projects", request.RequestUri!.AbsolutePath);
+            Equal("Bearer fixture-token", request.Headers.Authorization!.ToString());
+            Equal("3", request.Headers.GetValues("X-Claudexor-Protocol-Major").Single());
+            Check(Guid.TryParse(request.Headers.GetValues("Idempotency-Key").Single(), out _));
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Equal("/home/user/my project", body.RootElement.GetProperty("root").GetString()!);
+            return Json(calls == 1 ? """{"id":"p1","root":"/home/user/my project"}""" : """{"id":"","root":""}""");
+        });
+        await Throws<GatewayException>(() => client.RegisterProjectAsync(" "));
+        Equal(0, calls);
+        Equal("p1", (await client.RegisterProjectAsync(" /home/user/my project ")).Id);
+        await Throws<GatewayException>(() => client.RegisterProjectAsync("/home/user/my project"), "invalid project registration");
+        Equal(2, calls);
+    }),
     ("health, handshake and projects use the upstream wire contract", async () =>
     {
         var paths = new List<string>();

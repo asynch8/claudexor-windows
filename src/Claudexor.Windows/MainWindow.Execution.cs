@@ -46,7 +46,8 @@ public partial class MainWindow
                 if (profileId is not null) body["credentialProfileId"] = profileId;
                 var created = await client.CreateThreadAsync(body, lifetime.Token);
                 var id = Text(created, "id") ?? throw new GatewayException("The engine did not return a thread ID.");
-                var row = new ThreadRow(id, Text(created, "title") ?? prompt[..Math.Min(48, prompt.Length)], FolderName(project?.Root), root: project?.Root);
+                var row = new ThreadRow(id, Text(created, "title") ?? prompt[..Math.Min(48, prompt.Length)], FolderName(project?.Root), root: project?.Root)
+                { CreatedAt = Timestamp(created, "createdAt"), UpdatedAt = Timestamp(created, "updatedAt") };
                 // Retain the created thread even if navigation changed during the request.
                 Model.Threads.Insert(0, row);
                 if (navigationVersion != version || Model.Selected is not null || !ReferenceEquals(gateway, client))
@@ -55,6 +56,7 @@ public partial class MainWindow
                 var currentDraft = Model.Prompt;
                 Model.Selected = row; Model.Prompt = currentDraft;
                 ThreadList.SelectedItem = row;
+                if (!Model.VisibleThreads.Contains(row)) _ = LoadThreadAsync(row);
                 NoThreads.Visibility = Visibility.Collapsed;
             }
             if (!ReferenceEquals(gateway, client)) return;

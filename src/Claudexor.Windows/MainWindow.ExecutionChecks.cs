@@ -47,12 +47,19 @@ public partial class MainWindow
         try
         {
             window.Model.Ready = true; window.Model.Prompt = "Explain";
+            window.Model.FilterProject = "/another-project";
             await window.SubmitTurnAsync();
             Check(turns == 1 && window.Model.Threads.Count == 1 && window.Model.PromptEmpty, "First live send creates one thread, submits once and clears the accepted draft");
             // Let asynchronous JSON reads and the UI synchronization context complete.
             await Task.Delay(100);
+            Check(window.Model.VisibleThreads.IsEmpty && window.Model.Selected is not null, "A filtered-out new thread opens without resetting sidebar filters");
             Check(window.Model.Turns.Single().Answer == "Fixture answer" && window.Model.Turns.Single().Receipt.Contains("Cost unknown"), "Live conversation assembles timeline fragments when primary output is absent");
             Check(window.Model.CanStop, "A running engine turn exposes Stop");
+            var beforeRefresh = window.navigationVersion;
+            window.Model.Prompt = "Keep this draft";
+            window.Model.FilterProject = null;
+            window.ThreadList.SelectedItem = window.Model.Selected;
+            Check(window.navigationVersion == beforeRefresh && window.Model.Prompt == "Keep this draft", "Revealing an already loaded thread preserves navigation and draft state");
             var displayedTurn = window.Model.Turns.Single(); displayedTurn.Expanded = true;
             window.Stop_Click(window, new RoutedEventArgs());
             await Task.Delay(100);
@@ -86,6 +93,43 @@ public partial class MainWindow
             Check(writes == 1 && navigating.Model.Selected is null && navigating.Model.Prompt == "Different draft", "Navigating during creation preserves the new draft and never submits the old turn");
         }
         finally { navigating.Close(); }
+
+        var preferences = new MainWindow();
+        var modeWrites = 0;
+        preferences.gateway = new GatewayClient("http://127.0.0.1:3210", "fixture-token", new ExecutionHandler(async (request, ct) =>
+        {
+            modeWrites++;
+            Check(request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/v2/threads/existing/turns", "Mode selection sends no unsupported thread PATCH");
+            using var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Check(body.RootElement.GetProperty("mode").GetString() == preferences.Model.Mode.ToLowerInvariant(), "Selected Plan or Agent mode is sent as a turn override");
+            return Response("""{"queued":true}""");
+        }));
+        try
+        {
+            preferences.Model.Ready = true;
+            preferences.Model.Selected = new("existing", "Existing", "project", root: "/project");
+            foreach (var mode in new[] { "Plan", "Agent" })
+            {
+                preferences.SelectTurnMode(mode);
+                Check(preferences.Model.Mode == mode, "Existing thread can select " + mode);
+                preferences.Model.Prompt = "Continue";
+                await preferences.SubmitTurnAsync();
+            }
+            Check(modeWrites == 2, "Mode changes only write when a turn is sent");
+        }
+        finally { preferences.Close(); }
+
+        var restore = new MainWindow();
+        var restoredAt = DateTimeOffset.Now;
+        restore.gateway = new GatewayClient("http://127.0.0.1:3210", "fixture-token", new ExecutionHandler((_, _) => Task.FromResult(Response(System.Text.Json.JsonSerializer.Serialize(new { state = "active", updatedAt = restoredAt })))));
+        try
+        {
+            var old = new Presentation.ThreadRow("restore", "Old thread", "No project") { UpdatedAt = restoredAt.AddDays(-40) };
+            restore.Model.Trash.Add(old); restore.Model.DateRange = "Today";
+            await restore.MutateThreadAsync(old, "restore");
+            Check(old.UpdatedAt == restoredAt && restore.Model.VisibleThreads.Contains(old), "Restore adopts server timestamp before filtering the returned thread");
+        }
+        finally { restore.Close(); }
         return string.Join(Environment.NewLine, passed) + $"\n{passed.Count} execution checks passed.\n";
 
         void Check(bool condition, string name)

@@ -71,6 +71,14 @@ public sealed partial class GatewayClient : IDisposable
     }
 
     public Task<JsonElement> ReadThreadsAsync(CancellationToken ct = default) => SendAsync<JsonElement>(HttpMethod.Get, "v2/threads", null, ct);
+    public async Task<RegisteredProject> RegisterProjectAsync(string root, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(root)) throw new GatewayException("Enter a project folder path.");
+        var project = await SendAsync<RegisteredProject>(HttpMethod.Post, "v2/projects", new { root = root.Trim() }, ct);
+        if (string.IsNullOrWhiteSpace(project.Id) || string.IsNullOrWhiteSpace(project.Root))
+            throw new GatewayException("The daemon returned an invalid project registration. Reconnect to refresh projects before retrying.");
+        return project;
+    }
     public Task<JsonElement> ReadThreadAsync(string id, CancellationToken ct = default) => SendAsync<JsonElement>(HttpMethod.Get, "v2/threads/" + Uri.EscapeDataString(id), null, ct);
     public Task<JsonElement> ReadRunAsync(string id, CancellationToken ct = default) => SendAsync<JsonElement>(HttpMethod.Get, "v2/runs/" + Uri.EscapeDataString(id), null, ct);
     public Task<JsonElement> CreateThreadAsync(object body, CancellationToken ct = default) => SendAsync<JsonElement>(HttpMethod.Post, "v2/threads", body, ct);
