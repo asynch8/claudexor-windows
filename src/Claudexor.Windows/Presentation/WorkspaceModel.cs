@@ -48,7 +48,7 @@ public sealed class TurnRow : Observable
     public bool Expanded { get => expanded; set => Set(ref expanded, value); }
 }
 
-public sealed class WorkspaceModel : Observable
+public sealed partial class WorkspaceModel : Observable
 {
     public bool IsPreview { get; }
     public ObservableCollection<ThreadRow> Threads { get; } = [];
@@ -97,7 +97,7 @@ public sealed class WorkspaceModel : Observable
         set
         {
             if (ReferenceEquals(selected, value)) return;
-            selected = value; Prompt = "";
+            selected = value; Prompt = ""; ClearAttachments();
             if (value is not null) Project = value.Project;
             Notify(); Notify(nameof(Turns)); Notify(nameof(HasConversation)); Notify(nameof(IsEmpty));
             Notify(nameof(Title)); Notify(nameof(Subtitle)); Notify(nameof(Placeholder)); Notify(nameof(CanSend));
@@ -118,7 +118,7 @@ public sealed class WorkspaceModel : Observable
     public bool HasProject => Project != "No project";
     public string ProjectLabel => HasProject ? Project : "Choose project";
     private string mode = "Ask";
-    public string Mode { get => mode; set { Set(ref mode, value); Notify(nameof(ComposerHint)); } }
+    public string Mode { get => mode; set { Set(ref mode, value); Notify(nameof(ComposerHint)); RefreshAttachments(); } }
     private string harness = "Auto";
     public string Harness { get => harness; set => Set(ref harness, value); }
     private string account = "Automatic";
@@ -131,20 +131,20 @@ public sealed class WorkspaceModel : Observable
     public bool HasStatus => !string.IsNullOrWhiteSpace(Status);
     public string ComposerHint => Mode == "Ask" ? "Ask never writes — switch to Agent to change access" : Mode == "Plan" ? "Plan the work before implementation" : "Turns run in-place so the next turn sees the work";
     private bool submitting;
-    public bool Submitting { get => submitting; set { Set(ref submitting, value); Notify(nameof(CanSend)); } }
+    public bool Submitting { get => submitting; set { Set(ref submitting, value); Notify(nameof(CanSend)); Notify(nameof(CanAttach)); } }
     private string? activeRunId;
     public string? ActiveRunId { get => activeRunId; set { Set(ref activeRunId, value); Notify(nameof(CanStop)); } }
     public bool CanStop => Ready && ActiveRunId is not null && !IsPreview;
     private bool loading;
     public bool Loading { get => loading; set { Set(ref loading, value); Notify(nameof(CanSend)); } }
-    public bool CanSend => (IsPreview || Ready) && !Submitting && !Loading && !string.IsNullOrWhiteSpace(Prompt) && Selected?.State != "closed";
+    public bool CanSend => (IsPreview || Ready) && !Submitting && !Loading && !string.IsNullOrWhiteSpace(Prompt) && Selected?.State != "closed" && AttachmentBlocker is null;
     public string SendHelp => IsPreview ? "Add a local preview turn (Ctrl+Enter). No engine is called." : "Send a turn to the connected engine (Ctrl+Enter).";
     private string engineStatus = "Connecting to engine";
     public string EngineStatus { get => engineStatus; set => Set(ref engineStatus, value); }
     private string engineDetail = "Operational data will appear after the local engine handshake completes.";
     public string EngineDetail { get => engineDetail; set => Set(ref engineDetail, value); }
     private bool ready;
-    public bool Ready { get => ready; set { Set(ref ready, value); Notify(nameof(Offline)); Notify(nameof(CanSend)); Notify(nameof(CanStop)); } }
+    public bool Ready { get => ready; set { Set(ref ready, value); Notify(nameof(Offline)); Notify(nameof(CanSend)); Notify(nameof(CanStop)); Notify(nameof(CanAttach)); } }
     public bool Offline => !Ready;
     private int accountCount;
     public int AccountCount { get => accountCount; set { Set(ref accountCount, value); Notify(nameof(AccountsLabel)); } }
@@ -154,6 +154,7 @@ public sealed class WorkspaceModel : Observable
 
     public WorkspaceModel(bool preview)
     {
+        Attachments.CollectionChanged += (_, _) => RefreshAttachments();
         VisibleThreads = new(Threads) { Filter = MatchesThread };
         VisibleArchived = new(Archived) { Filter = MatchesThread };
         RefreshFilters();
@@ -188,7 +189,7 @@ public sealed class WorkspaceModel : Observable
         Selected = thread; Mode = "Agent"; Harness = "Codex";
     }
 
-    public void NewThread() { Selected = null; Prompt = ""; Mode = HasProject ? "Agent" : "Ask"; Status = ""; }
+    public void NewThread() { Selected = null; Prompt = ""; ClearAttachments(); Mode = HasProject ? "Agent" : "Ask"; Status = ""; }
     public void AddPreviewTurn()
     {
         if (!IsPreview || !CanSend) return;

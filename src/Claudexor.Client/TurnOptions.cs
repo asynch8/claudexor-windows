@@ -5,10 +5,19 @@ namespace Claudexor.Client;
 /// <summary>Wire mapping from upstream ThreadTurnRequest and PaidBudget.</summary>
 public static class TurnOptions
 {
-    public static Dictionary<string, object> Build(string prompt, string mode, string? harness, string access, IReadOnlyDictionary<string, string> options)
+    /// <summary>Null means Auto; otherwise the exact explicit pool the user selected.</summary>
+    public static string[]? ExplicitPool(IReadOnlyDictionary<string, string> options)
+    {
+        if (options.GetValueOrDefault("pool:Auto", "True") == "True") return null;
+        var pool = new[] { "Codex", "Claude", "Cursor", "OpenCode" }.Where(h => options.GetValueOrDefault("pool:" + h, "True") == "True").Select(h => h.ToLowerInvariant()).ToArray();
+        return pool.Length == 0 ? throw new GatewayException("Choose at least one harness or use Auto.") : pool;
+    }
+
+    public static Dictionary<string, object> Build(string prompt, string mode, string? harness, string access, IReadOnlyDictionary<string, string> options, IReadOnlyList<ResourceAttachmentRef>? attachments = null)
     {
         var result = new Dictionary<string, object> { ["prompt"] = prompt, ["mode"] = mode, ["access"] = access };
         if (harness is not null) result["primaryHarness"] = harness;
+        if (attachments is { Count: > 0 }) result["attachments"] = attachments.Select(a => new { resourceId = a.ResourceId }).ToArray();
         result["web"] = options.GetValueOrDefault("web", "Auto").ToLowerInvariant();
         if (options.GetValueOrDefault("auth", "Thread default") is { } auth && auth != "Thread default")
             result["authPreference"] = auth == "API key" ? "api_key" : auth.ToLowerInvariant();
@@ -18,12 +27,7 @@ public static class TurnOptions
                 throw new GatewayException("Enter a non-negative budget in dollars, using a decimal point.");
             result["paidBudget"] = new { kind = "finite", maxUsd = amount };
         }
-        if (options.GetValueOrDefault("pool:Auto", "True") != "True")
-        {
-            var pool = new[] { "Codex", "Claude", "Cursor", "OpenCode" }.Where(h => options.GetValueOrDefault("pool:" + h, "True") == "True").Select(h => h.ToLowerInvariant()).ToArray();
-            if (pool.Length == 0) throw new GatewayException("Choose at least one harness or use Auto.");
-            result["harnesses"] = pool;
-        }
+        if (ExplicitPool(options) is { } pool) result["harnesses"] = pool;
         if (mode == "agent")
         {
             result["review"] = options.GetValueOrDefault("Review changes") == "True";

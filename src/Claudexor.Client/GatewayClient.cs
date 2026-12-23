@@ -88,21 +88,30 @@ public sealed partial class GatewayClient : IDisposable
     public Task<JsonElement> TrashThreadAsync(string id, CancellationToken ct = default) => SendAsync<JsonElement>(HttpMethod.Post, "v2/threads/" + Uri.EscapeDataString(id) + "/trash", null, ct);
     public Task<JsonElement> RestoreThreadAsync(string id, CancellationToken ct = default) => SendAsync<JsonElement>(HttpMethod.Post, "v2/threads/" + Uri.EscapeDataString(id) + "/restore", null, ct);
 
-    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+    // Translate only known machine codes; never echo a reflected token or raw body.
+    private static readonly Dictionary<string, string> KnownProblems = new()
+    {
+        ["trust_full_access_required"] = "The engine requires an explicit full-access trust grant for this project. Choose a narrower access level or manage trust through Claudexor before retrying.",
+        ["sensitive_resource_rejected"] = "The engine's sensitive-resource policy rejected this attachment. Remove it or rename the file before retrying.",
+        ["upload_size_exceeded"] = "The attachment grew larger than its declared size during upload. Remove it and attach it again.",
+        ["upload_size_mismatch"] = "The attachment upload was incomplete. Send again to retry the upload.",
+        ["resource_digest_mismatch"] = "The engine received different attachment bytes than were sent. Send again to retry the upload."
+    };
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct, HttpStatusCode? expected = null)
     {
         using var request = new HttpRequestMessage(method, path);
         if (path != "healthz") request.Headers.Add("X-Claudexor-Protocol-Major", "3");
         if (method == HttpMethod.Post) request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        if (body is not null) request.Content = JsonContent.Create(body);
+        if (body is not null) request.Content = body as HttpContent ?? JsonContent.Create(body);
         using var response = await http.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
         {
-            // Translate only known machine codes; never echo a reflected token or raw body.
             try
             {
                 var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
-                if (problem.ValueKind == JsonValueKind.Object && problem.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == "trust_full_access_required")
-                    throw new GatewayException("The engine requires an explicit full-access trust grant for this project. Choose a narrower access level or manage trust through Claudexor before retrying.");
+                if (problem.ValueKind == JsonValueKind.Object && problem.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && KnownProblems.TryGetValue(code.GetString()!, out var known))
+                    throw new GatewayException(known);
             }
             catch (JsonException) { }
             // Do not echo arbitrary response bodies: a failed service may reflect credentials.
@@ -115,6 +124,8 @@ public sealed partial class GatewayClient : IDisposable
                 _ => $"The daemon rejected {path} (HTTP {(int)response.StatusCode})."
             });
         }
+        if (expected is { } status && response.StatusCode != status)
+            throw new GatewayException($"The daemon answered {path} with HTTP {(int)response.StatusCode} instead of {(int)status}.");
         try
         {
             return await response.Content.ReadFromJsonAsync<T>(Json, ct)

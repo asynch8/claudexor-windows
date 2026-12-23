@@ -20,12 +20,13 @@ try {
         @{ Name = 'narrow'; Flags = @('--narrow', '--empty') },
         @{ Name = 'settings'; Flags = @('--settings') },
         @{ Name = 'options'; Flags = @('--options') },
-        @{ Name = 'accounts'; Flags = @('--accounts') }
+        @{ Name = 'accounts'; Flags = @('--accounts') },
+        @{ Name = 'attachments'; Flags = @('--attachments') }
     )
     foreach ($scene in $scenes) {
         $sceneFlags = $scene.Flags
         & $sdk $application --preview @sceneFlags --render "artifacts/preview-$($scene.Name).png"
         if ($LASTEXITCODE -ne 0) { throw "Render failed: $($scene.Name)" }
     }
-    Write-Output 'Build, client checks, UI checks, and six WPF renders passed. Screenshots are in artifacts/.'
+    Write-Output 'Build, client checks, UI checks, and seven WPF renders passed. Screenshots are in artifacts/.'
 } finally { Pop-Location }

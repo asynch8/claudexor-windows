@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Claudexor.Client;
 
 public sealed record ReadinessCheck(string Kind, string Id, string Title, string Status, string? Detail);
-public sealed record HarnessReadiness(string Id, string Status, string[]? RoutableIntents, ReadinessCheck[]? Readiness, JsonElement? SetupLogin)
+public sealed record HarnessReadiness(string Id, string Status, string[]? RoutableIntents, ReadinessCheck[]? Readiness, JsonElement? SetupLogin, JsonElement? Manifest = null)
 {
     public bool Installed => Readiness?.Any(c => c.Kind == "binary" && c.Status == "pass") == true && !Readiness.Any(c => c.Kind == "binary" && c.Status == "fail");
     public bool SupportsLogin => SetupLogin is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty("mode", out var mode) && mode.ValueKind == JsonValueKind.String && mode.GetString() == "in_app";

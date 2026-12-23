@@ -383,6 +383,168 @@ var tests = new (string Name, Func<Task> Run)[]
         await client.ReadThreadAsync("thread/with?reserved");
         await client.ReadRunAsync("run#one");
         Equal("/v2/threads,/v2/threads/thread%2Fwith%3Freserved,/v2/runs/run%23one", string.Join(',', paths));
+    }),
+    ("attachment manifests project finite declarations and drop malformed ones", () =>
+    {
+        var inputs = AttachmentInput.Parse(Manifest("""
+            {"kind":"image","mime_types":["image/png",""],"max_bytes":5242880,"max_count":20,"transport":"base64_stream"},
+            {"kind":"file","mime_types":["text/plain"],"max_bytes":1048576,"max_count":10,"transport":"text_inline"},
+            {"kind":"audio","mime_types":["audio/wav"],"max_bytes":1,"max_count":1,"transport":"file_path"},
+            {"kind":"image","mime_types":["image/png"],"max_bytes":0,"max_count":1,"transport":"file_path"},
+            {"kind":"image","mime_types":["image/png"],"max_bytes":1.5,"max_count":1,"transport":"file_path"},
+            {"kind":"image","mime_types":["image/png"],"max_bytes":10,"max_count":1,"transport":""},
+            {"kind":"image","mime_types":[],"max_bytes":10,"max_count":1,"transport":"file_path"},
+            {"kind":"image","max_bytes":10,"max_count":1,"transport":"file_path"}
+            """));
+        Equal(2, inputs.Length);
+        Equal("image/png", inputs[0].MimeTypes.Single()); Equal(5242880L, inputs[0].MaxBytes); Equal(10, inputs[1].MaxCount);
+        Equal(0, AttachmentInput.Parse(null).Length);
+        Equal(0, AttachmentInput.Parse(JsonSerializer.Deserialize<JsonElement>("""{"capability_profile":{}}""")).Length);
+        return Task.CompletedTask;
+    }),
+    ("attachment lanes keep explicit pools and drop unavailable Auto candidates", () =>
+    {
+        var snapshot = new HarnessSnapshot([
+            new("codex", "ok", ["explain", "implement"], [], null, Manifest(ImageInput)),
+            new("claude", "ok", ["explain"], [], null, Manifest(ImageInput)),
+            new("cursor", "ok", ["implement"], [], null, Manifest(""))], null);
+        Equal("codex,cursor", string.Join(',', AttachmentAdmission.Lanes(snapshot, "implement", null).Select(l => l.Id)));
+        var explicitLanes = AttachmentAdmission.Lanes(snapshot, "implement", ["claude", "opencode"]);
+        Equal("claude,opencode", string.Join(',', explicitLanes.Select(l => l.Id)));
+        Check(explicitLanes.All(l => l.Id == "claude" ? l.Inputs.Length == 1 : l.Inputs.Length == 0));
+        Check(AttachmentAdmission.FilesAllowed(AttachmentAdmission.Lanes(snapshot, "implement", null), false));
+        Check(!AttachmentAdmission.FilesAllowed(explicitLanes, true));
+        Check(!AttachmentAdmission.FilesAllowed([], false));
+        Equal("create_from_scratch", AttachmentAdmission.RequiredIntent("agent", "Create"));
+        Equal("explain", AttachmentAdmission.RequiredIntent("ask", "Create"));
+        return Task.CompletedTask;
+    }),
+    ("attachment admission refuses explicit pools, degrades Auto and types size and count limits", () =>
+    {
+        var image = new AttachmentLane("codex", AttachmentInput.Parse(Manifest(ImageInput)));
+        var none = new AttachmentLane("cursor", []);
+        var png = new AttachmentDescriptor("image", "image/png", "a.png", 100);
+        var mixedExplicit = AttachmentAdmission.Resolve(true, [png], [image, none]);
+        Check(!mixedExplicit.CanSend && mixedExplicit.Message!.Contains("cursor") && mixedExplicit.AdmittedLaneIds.Length == 0);
+        var mixedAuto = AttachmentAdmission.Resolve(false, [png], [image, none, image]);
+        Equal("degraded", mixedAuto.Outcome); Equal("codex", mixedAuto.AdmittedLaneIds.Single()); Check(mixedAuto.Message!.Contains("omit"));
+        Check(!AttachmentAdmission.Resolve(false, [png], []).CanSend);
+        Equal("admitted", AttachmentAdmission.Resolve(false, [], []).Outcome);
+        var oversized = AttachmentAdmission.Resolve(false, [png with { SizeBytes = 20 * 1024 * 1024 + 1 }], [image]);
+        Check(!oversized.CanSend && oversized.RefusalMessage.Contains("limits image/png to 20 MB"));
+        var counted = AttachmentAdmission.Resolve(false, [.. Enumerable.Repeat(png, 21)], [image]);
+        Check(!counted.CanSend && counted.RefusalMessage.Contains("at most 20"));
+        var pdf = AttachmentAdmission.Resolve(false, [new("file", "application/pdf", "a.pdf", 1)], [image]);
+        Check(!pdf.CanSend && pdf.RefusalMessage.Contains("does not accept file application/pdf"));
+        return Task.CompletedTask;
+    }),
+    ("attachment staging admits metadata before reading and accumulates selected files", () =>
+    {
+        var lanes = new[] { new AttachmentLane("codex", [new("image", ["image/png"], 10, 2, "file_path")]) };
+        var reads = new List<string>();
+        Stream Open(string path) => new ProbeStream(path switch { "big.png" => 11, _ => 4 }, () => reads.Add(path));
+        var result = AttachmentStager.Stage([AttachmentSource.File("big.png"), AttachmentSource.File("note.pdf"), AttachmentSource.File("a.png"), AttachmentSource.File("b.png"), AttachmentSource.File("c.png")],
+            [], false, lanes, open: Open);
+        Equal("a.png,b.png", string.Join(',', result.Attachments.Select(a => a.Name)));
+        Equal("a.png,b.png", string.Join(',', reads));
+        Check(result.Notice!.Contains("big.png") && result.Notice.Contains("note.pdf") && result.Notice.Contains("c.png: codex accepts at most 2"));
+        var existing = AttachmentStager.Stage([AttachmentSource.File("a.png")], [new("image", "image/png", "old.png", 1), new("image", "image/png", "old2.png", 1)], false, lanes, open: Open);
+        Check(existing.Attachments.Length == 0 && existing.Notice!.Contains("at most 2"));
+        var pasted = AttachmentStager.Stage([AttachmentSource.PastedImage([1, 2, 3])], [], false, lanes, open: _ => throw new Exception("Pasted bytes are not reopened."));
+        Equal(3, pasted.Attachments.Single().Data.Length);
+        return Task.CompletedTask;
+    }),
+    ("attachment staging rejects files that change under the read, folders and missing files", () =>
+    {
+        var lanes = new[] { new AttachmentLane("claude", [new("file", ["text/plain"], 100, 5, "text_inline")]) };
+        var grown = AttachmentStager.Stage([AttachmentSource.File("grown.txt")], [], false, lanes, open: _ => new ProbeStream(4, null, actual: 5));
+        var shrunk = AttachmentStager.Stage([AttachmentSource.File("shrunk.txt")], [], false, lanes, open: _ => new ProbeStream(4, null, actual: 3));
+        Check(grown.Attachments.Length == 0 && grown.Notice!.Contains("changed while it was being read"));
+        Check(shrunk.Attachments.Length == 0 && shrunk.Notice!.Contains("changed while it was being read"));
+        var directory = Path.Combine(Path.GetTempPath(), "claudexor-attach-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var file = Path.Combine(directory, "notes.txt");
+            File.WriteAllText(file, "hello");
+            var real = AttachmentStager.Stage([AttachmentSource.File(file), AttachmentSource.File(directory), AttachmentSource.File(Path.Combine(directory, "missing.txt"))], [], false, lanes);
+            Equal("hello", Encoding.UTF8.GetString(real.Attachments.Single().Data));
+            Check(real.Notice!.Contains("folders cannot be attached") && real.Notice.Contains("missing.txt: it no longer exists"));
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                Check(AttachmentStager.Stage([AttachmentSource.File(file)], [], false, lanes).Notice!.Contains("another program is writing"));
+        }
+        finally { Directory.Delete(directory, true); }
+        var parallel = AttachmentStager.Revalidate(new([new("file", "text/plain", "late.txt", [1])], []), [.. Enumerable.Repeat(new AttachmentDescriptor("file", "text/plain", "x", 1), 5)], false, lanes);
+        Check(parallel.Attachments.Length == 0 && parallel.Notice!.Contains("late.txt"));
+        return Task.CompletedTask;
+    }),
+    ("attachment upload creates, writes exact bytes and finalizes against SHA-256", async () =>
+    {
+        var steps = new List<string>();
+        byte[] payload = [0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF];
+        var expected = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(payload));
+        using var client = Client(async (request, ct) =>
+        {
+            Equal("Bearer fixture-token", request.Headers.Authorization!.ToString());
+            Equal("3", request.Headers.GetValues("X-Claudexor-Protocol-Major").Single());
+            var path = request.RequestUri!.AbsolutePath;
+            steps.Add(request.Method + " " + path);
+            switch (path)
+            {
+                case "/v2/uploads":
+                    Check(Guid.TryParse(request.Headers.GetValues("Idempotency-Key").Single(), out _));
+                    using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)))
+                    {
+                        Equal("image", body.RootElement.GetProperty("kind").GetString()!);
+                        Equal("image/png", body.RootElement.GetProperty("mime").GetString()!);
+                        Equal("shot.png", body.RootElement.GetProperty("name").GetString()!);
+                        Equal(6, body.RootElement.GetProperty("sizeBytes").GetInt32());
+                    }
+                    return Json("""{"uploadId":"upl/1","state":"open","receivedBytes":0,"expectedBytes":6}""", HttpStatusCode.Created);
+                case "/v2/uploads/upl%2F1/bytes":
+                    Equal(HttpMethod.Put, request.Method);
+                    Equal("application/octet-stream", request.Content!.Headers.ContentType!.MediaType!);
+                    Check((await request.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(payload));
+                    return Json("""{"uploadId":"upl/1","state":"uploaded","receivedBytes":6,"expectedBytes":6}""");
+                default:
+                    Equal("/v2/uploads/upl%2F1/finalize", path);
+                    Check(request.Headers.Contains("Idempotency-Key"));
+                    using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)))
+                        Equal(expected, body.RootElement.GetProperty("expectedSha256").GetString()!);
+                    return Json($$"""{"resourceId":"res-1","kind":"image","mime":"image/png","name":"shot.png","sha256":"{{expected}}","sizeBytes":6,"createdAt":"2026-12-23T00:00:00Z","deduplicated":false}""", HttpStatusCode.Created);
+            }
+        });
+        var reference = await client.UploadResourceAsync(new("image", "image/png", "shot.png", payload));
+        Equal("res-1", reference.ResourceId);
+        Equal("POST /v2/uploads,PUT /v2/uploads/upl%2F1/bytes,POST /v2/uploads/upl%2F1/finalize", string.Join(',', steps));
+        var turn = TurnOptions.Build("Look", "ask", null, "readonly", new Dictionary<string, string>(), [reference]);
+        using var wire = JsonDocument.Parse(JsonSerializer.Serialize(turn));
+        Equal("res-1", wire.RootElement.GetProperty("attachments").EnumerateArray().Single().GetProperty("resourceId").GetString()!);
+        Check(!TurnOptions.Build("Look", "ask", null, "readonly", new Dictionary<string, string>(), []).ContainsKey("attachments"));
+    }),
+    ("attachment upload stops at the first failing step with a typed message", async () =>
+    {
+        var failures = new (int Step, HttpResponseMessage Response, string Message)[]
+        {
+            (1, Json("""{"code":"sensitive_resource_rejected","message":"fixture-token"}""", HttpStatusCode.UnprocessableEntity), "sensitive-resource policy"),
+            (1, Json("""{"uploadId":"u","state":"open","receivedBytes":0,"expectedBytes":1}"""), "instead of 201"),
+            (2, Json("""{"code":"upload_size_exceeded"}""", HttpStatusCode.RequestEntityTooLarge), "grew larger"),
+            (2, Json("""{"uploadId":"u","state":"uploaded","receivedBytes":0,"expectedBytes":1}"""), "complete attachment"),
+            (3, Json("""{"code":"resource_digest_mismatch"}""", HttpStatusCode.Conflict), "different attachment bytes"),
+            (3, Json("""{"resourceId":"r","sha256":"sha256:00"}""", HttpStatusCode.Created), "invalid attachment resource")
+        };
+        foreach (var (step, response, message) in failures)
+        {
+            var calls = 0;
+            using var client = Client((_, _) => Task.FromResult(++calls == step ? response : calls switch
+            {
+                1 => Json("""{"uploadId":"u","state":"open","receivedBytes":0,"expectedBytes":1}""", HttpStatusCode.Created),
+                2 => Json("""{"uploadId":"u","state":"uploaded","receivedBytes":1,"expectedBytes":1}"""),
+                _ => throw new Exception("No request may follow a failed upload step.")
+            }));
+            var error = await Throws<GatewayException>(() => client.UploadResourcesAsync([new("file", "text/plain", "a.txt", [1]), new("file", "text/plain", "b.txt", [2])]), message);
+            Check(!error.Message.Contains("fixture-token")); Equal(step, calls);
+        }
     })
 };
 
@@ -395,6 +557,7 @@ foreach (var (name, run) in tests)
 Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
 return failures == 0 ? 0 : 1;
 
+static JsonElement Manifest(string inputs) => JsonSerializer.Deserialize<JsonElement>("{\"capability_profile\":{\"attachment_inputs\":[" + inputs + "]}}");
 static GatewayClient Client(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> callback)
     => new("http://127.0.0.1:3210", "fixture-token", new StubHandler(callback));
 static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK)
@@ -416,6 +579,32 @@ static async Task<T> Throws<T>(Func<Task> operation, string? contains = null) wh
         return ex;
     }
     throw new Exception($"Expected {typeof(T).Name}.");
+}
+
+static partial class Program
+{
+    // Upstream codex declaration: images only, 20 MB, 20 per turn.
+    const string ImageInput = """{"kind":"image","mime_types":["image/png","image/jpeg","image/gif","image/webp"],"max_bytes":20971520,"max_count":20,"transport":"file_path"}""";
+}
+
+/// <summary>Reports its declared length; any read is recorded, and actual content may differ to simulate a concurrent change.</summary>
+sealed class ProbeStream(long length, Action? onRead, long? actual = null) : Stream
+{
+    private long position;
+    public override long Length => length;
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        onRead?.Invoke(); onRead = null;
+        var available = (int)Math.Min(count, (actual ?? length) - position);
+        if (available <= 0) return 0;
+        Array.Fill(buffer, (byte)7, offset, available); position += available; return available;
+    }
+    public override bool CanRead => true; public override bool CanSeek => false; public override bool CanWrite => false;
+    public override long Position { get => position; set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
 sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> callback) : HttpMessageHandler
