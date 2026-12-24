@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -130,6 +131,90 @@ public partial class MainWindow
             Check(old.UpdatedAt == restoredAt && restore.Model.VisibleThreads.Contains(old), "Restore adopts server timestamp before filtering the returned thread");
         }
         finally { restore.Close(); }
+
+        var attaching = new MainWindow();
+        var log = new List<string>();
+        var failUpload = true;
+        var uploaded = Array.Empty<byte>();
+        var folder = Path.Combine(Path.GetTempPath(), "claudexor-attach-check-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var png = Path.Combine(folder, "pixel.png"); var pdf = Path.Combine(folder, "spec.pdf");
+        File.WriteAllBytes(png, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="));
+        File.WriteAllText(pdf, "%PDF-1.7");
+        attaching.gateway = new GatewayClient("http://127.0.0.1:3210", "fixture-token", new ExecutionHandler(async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            log.Add(request.Method.Method + " " + path);
+            switch (path)
+            {
+                case "/v2/harnesses":
+                    return Response("""{"harnesses":[{"id":"codex","status":"ok","routableIntents":["explain","implement"],"readiness":[],"manifest":{"capability_profile":{"attachment_inputs":[{"kind":"image","mime_types":["image/png"],"max_bytes":20971520,"max_count":20,"transport":"file_path"}]}}},{"id":"cursor","status":"ok","routableIntents":["explain"],"readiness":[],"manifest":{"capability_profile":{"attachment_inputs":[]}}}]}""");
+                case "/v2/uploads":
+                    return failUpload ? Response("""{"code":"upload_unavailable"}""", HttpStatusCode.InternalServerError) : Response("""{"uploadId":"upl-1","state":"open","receivedBytes":0,"expectedBytes":1}""", HttpStatusCode.Created);
+                case "/v2/uploads/upl-1/bytes":
+                    uploaded = await request.Content!.ReadAsByteArrayAsync(ct);
+                    // Options edited mid-upload (or by another thread's composer) must not leak into the captured turn.
+                    attaching.optionValues["web"] = "Off"; attaching.optionValues["budget"] = "9";
+                    return Response($$"""{"uploadId":"upl-1","state":"uploaded","receivedBytes":{{uploaded.Length}},"expectedBytes":{{uploaded.Length}}}""");
+                case "/v2/uploads/upl-1/finalize":
+                    var digest = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(uploaded));
+                    return Response($$"""{"resourceId":"res-1","sha256":"{{digest}}"}""", HttpStatusCode.Created);
+                case "/v2/threads": return Response("""{"id":"attached","state":"active"}""");
+                case "/v2/threads/attached/turns":
+                    using (var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)))
+                    {
+                        Check(body.RootElement.GetProperty("attachments").EnumerateArray().Single().GetProperty("resourceId").GetString() == "res-1", "The turn references the finalized resource, never a path or bytes");
+                        Check(body.RootElement.GetProperty("web").GetString() == "auto" && !body.RootElement.TryGetProperty("paidBudget", out _), "Adding resources keeps the turn captured at Send instead of re-reading options");
+                    }
+                    return Response("""{"jobId":"job-1","state":"queued"}""");
+                case "/v2/threads/attached": return Response("""{"thread":{"id":"attached","mode":"ask"},"turns":[]}""");
+                default: throw new InvalidOperationException("Unexpected fixture route: " + path);
+            }
+        }));
+        try
+        {
+            attaching.Model.Ready = true;
+            Check(!attaching.Model.CanAttach && attaching.Model.AttachHelp.Contains("not loaded"), "Attach stays disabled with a reason until harness manifests load");
+            // Mirrors ConnectAsync; Settings → Harnesses then reads the snapshot directly, bypassing the composer.
+            attaching.gateway!.HarnessesChanged += attaching.OnHarnessesChanged;
+            var attachNotified = false;
+            attaching.Model.PropertyChanged += (_, e) => attachNotified |= e.PropertyName == nameof(attaching.Model.CanAttach);
+            await attaching.gateway.ReadHarnessesAsync();
+            for (var retry = 0; retry < 50 && !attachNotified; retry++) await Task.Delay(20);
+            Check(attachNotified && attaching.Model.CanAttach, "Any harness snapshot read (including Settings recheck) refreshes and enables Attach");
+
+            var connection = attaching.Model.BeginAttachments(new object());
+            attaching.Model.FinishAttachments(connection, new([new("image", "image/png", "stale.png", [1])], []), attaching.gateway);
+            Check(!attaching.Model.HasAttachments && !attaching.Model.PreparingAttachments, "A reconnect discards results admitted against the previous engine and releases Send");
+
+            var lease = attaching.Model.BeginAttachments(attaching.gateway);
+            Check(!attaching.Model.CanSend && attaching.Model.AttachmentBlocker!.Contains("Wait"), "Preparation blocks Send");
+            attaching.Model.Selected = new("elsewhere", "Elsewhere", "No project");
+            attaching.Model.Selected = null;
+            attaching.Model.FinishAttachments(lease, new([new("image", "image/png", "late.png", [1])], []), attaching.gateway);
+            Check(!attaching.Model.HasAttachments && !attaching.Model.PreparingAttachments, "A thread switch (even back again) discards late preparation results");
+
+            await attaching.StageAttachmentsAsync([AttachmentSource.File(png), AttachmentSource.File(pdf)]);
+            var chip = attaching.Model.Attachments.Single();
+            Check(chip.Name == "pixel.png" && chip.Thumbnail is not null && attaching.Model.AttachmentMessage!.Contains("spec.pdf"), "Picked image is staged with a preview; an undeclared PDF is skipped with a reason");
+
+            attaching.optionValues["pool:Auto"] = "False"; attaching.optionValues["pool:Claude"] = "False"; attaching.optionValues["pool:OpenCode"] = "False";
+            attaching.Model.RefreshAttachments();
+            attaching.Model.Prompt = "Describe this image";
+            Check(!attaching.Model.CanSend && attaching.Model.AttachmentBlocker!.Contains("cursor"), "An explicit pool with an incompatible lane refuses Send");
+            attaching.optionValues.Clear(); attaching.Model.RefreshAttachments();
+            Check(attaching.Model.CanSend, "Auto admits the image through the compatible lane");
+
+            await attaching.SubmitTurnAsync();
+            Check(!log.Contains("POST /v2/threads") && attaching.Model.Prompt == "Describe this image" && attaching.Model.HasAttachments
+                && attaching.Model.Status.Contains("Attachment upload failed"), "A failed upload keeps text and attachments and creates no thread");
+
+            failUpload = false; log.Clear();
+            await attaching.SubmitTurnAsync();
+            Check(string.Join(",", log.Where(entry => !entry.StartsWith("GET", StringComparison.Ordinal))) == "POST /v2/uploads,PUT /v2/uploads/upl-1/bytes,POST /v2/uploads/upl-1/finalize,POST /v2/threads,POST /v2/threads/attached/turns", "Upload completes before the thread and turn are created");
+            Check(!attaching.Model.HasAttachments && attaching.Model.PromptEmpty, "An accepted turn clears its text and attachments");
+        }
+        finally { attaching.Close(); Directory.Delete(folder, true); }
         return string.Join(Environment.NewLine, passed) + $"\n{passed.Count} execution checks passed.\n";
 
         void Check(bool condition, string name)
@@ -137,7 +222,7 @@ public partial class MainWindow
             if (!condition) throw new InvalidOperationException("Execution check failed: " + name);
             passed.Add("PASS " + name);
         }
-        static HttpResponseMessage Response(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        static HttpResponseMessage Response(string body, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
     private sealed class ExecutionHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> callback) : HttpMessageHandler

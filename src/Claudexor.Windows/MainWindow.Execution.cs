@@ -26,13 +26,30 @@ public partial class MainWindow
         Dictionary<string, object> turn;
         try { turn = TurnOptions.Build(prompt, mode, harness, access, optionValues); }
         catch (GatewayException ex) { Model.Status = ex.Message; return; }
+        // The submitted attachments are fixed here; later composer edits never join this turn.
+        var chips = Model.Attachments.ToArray();
+        var attachments = chips.Select(c => c.Attachment).ToArray();
         var project = projects.GetValueOrDefault(Model.Project);
         if (selected is null && Model.HasProject && project is null)
         { Model.Status = "Choose a registered project before sending."; return; }
         Model.Submitting = true;
-        var sent = false;
+        var sent = false; var uploading = false;
         try
         {
+            if (attachments.Length > 0)
+            {
+                // Upload before creating a thread, so a failed upload leaves no empty conversation. The target
+                // thread was fixed above; switching threads meanwhile cannot redirect the turn.
+                Model.Status = attachments.Length == 1 ? "Uploading attachment…" : $"Uploading {attachments.Length} attachments…";
+                uploading = true;
+                var references = await client.UploadResourcesAsync(attachments, lifetime.Token);
+                uploading = false;
+                if (!ReferenceEquals(gateway, client))
+                { Model.Status = "The engine connection changed during upload. Send again to upload to the current engine."; return; }
+                if (Model.Status.StartsWith("Uploading", StringComparison.Ordinal)) Model.Status = "";
+                // Options may have changed (or now belong to another thread); keep the turn captured at Send.
+                TurnOptions.AddAttachments(turn, references);
+            }
             if (selected is null)
             {
                 var body = new Dictionary<string, object>
@@ -54,7 +71,9 @@ public partial class MainWindow
                 { Model.Status = "Thread created. Open it to send your draft."; return; }
                 selected = row;
                 var currentDraft = Model.Prompt;
+                var currentAttachments = Model.Attachments.ToArray();
                 Model.Selected = row; Model.Prompt = currentDraft;
+                foreach (var chip in currentAttachments) Model.Attachments.Add(chip);
                 ThreadList.SelectedItem = row;
                 if (!Model.VisibleThreads.Contains(row)) _ = LoadThreadAsync(row);
                 NoThreads.Visibility = Visibility.Collapsed;
@@ -64,6 +83,7 @@ public partial class MainWindow
             var result = await client.SendTurnAsync(selected.Id, turn, lifetime.Token);
             if (!ReferenceEquals(Model.Selected, selected) || !ReferenceEquals(gateway, client)) return;
             if (Model.Prompt.Trim() == prompt) Model.Prompt = "";
+            foreach (var chip in chips) Model.Attachments.Remove(chip);
             Model.ActiveRunId = Text(result, "runId");
             Model.Status = Model.ActiveRunId is null ? "Turn queued. Waiting for the engine to start it…" : "Turn submitted.";
             ConversationScroll.ScrollToBottom();
@@ -71,7 +91,8 @@ public partial class MainWindow
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (ex is GatewayException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
         {
-            Model.Status = ex is GatewayException ? ex.Message : sent
+            if (uploading) Model.Status = "Attachment upload failed; the draft and attachments were kept. " + (ex is GatewayException ? ex.Message : "Check the engine connection and send again.");
+            else Model.Status = ex is GatewayException ? ex.Message : sent
                 ? "The submission response was lost. Check the conversation before sending again; the engine may have accepted this turn."
                 : "Could not create the thread. Check the connection and try again.";
         }

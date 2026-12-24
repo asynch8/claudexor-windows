@@ -67,6 +67,7 @@ public partial class MainWindow : Window
         ThreadList.ContextMenuOpening += ThreadContextMenu;
         ArchivedList.ContextMenu = new ContextMenu();
         ArchivedList.ContextMenuOpening += ThreadContextMenu;
+        if (!preview) Model.AttachmentContextSource = CurrentAttachmentContext;
         if (!preview) Loaded += async (_, _) => await ConnectAsync(null, null);
     }
 
@@ -80,6 +81,8 @@ public partial class MainWindow : Window
         connection = cts;
         loadingThread?.Cancel();
         gateway?.Dispose(); gateway = null;
+        // Preparation admitted against the previous engine must not publish into the next one.
+        Model.CancelAttachments();
         Model.Ready = false;
         Model.EngineStatus = "Connecting to engine";
         Model.EngineDetail = "Operational data will appear after the local engine handshake completes.";
@@ -114,6 +117,7 @@ public partial class MainWindow : Window
                 projects[label] = project; Model.Projects.Add(label);
             }
             address = endpoint; token = credential ?? "";
+            candidate.HarnessesChanged += OnHarnessesChanged;
             gateway = candidate; candidate = null;
             Model.Ready = true; Model.EngineStatus = "Connected";
             Model.EngineDetail = $"Engine {snapshot.Handshake.Engine?.Version ?? "unknown"} · Protocol 3 · {address}";
@@ -121,6 +125,7 @@ public partial class MainWindow : Window
             NoThreads.Visibility = Model.Threads.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             settings?.UpdateConnectionStatus();
             _ = RefreshUsageAsync(gateway);
+            _ = RefreshHarnessesAsync(gateway);
         }
         catch (Exception ex) when (ex is GatewayException or IOException or UnauthorizedAccessException or HttpRequestException or OperationCanceledException)
         {
@@ -413,7 +418,10 @@ public partial class MainWindow : Window
         if (popup is not null) popup.IsOpen = false;
         var border = new Border { Child = child, Width = width, Padding = new Thickness(16), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1) };
         border.SetResourceReference(Border.BackgroundProperty, "Chrome"); border.SetResourceReference(Border.BorderBrushProperty, "Stroke");
-        popup = new Popup { PlacementTarget = target, Placement = placement, StaysOpen = false, AllowsTransparency = true, Child = border, IsOpen = true };
+        popup = new Popup { PlacementTarget = target, Placement = placement, StaysOpen = false, AllowsTransparency = true, Child = border };
+        // Pool and strategy choices change which lanes must accept the attachments.
+        popup.Closed += (_, _) => Model.RefreshAttachments();
+        popup.IsOpen = true;
     }
     public void OpenSettings()
     {

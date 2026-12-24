@@ -27,6 +27,7 @@ public partial class App : Application
             Shutdown(); return;
         }
         if (args.Contains("--empty")) window.Model.NewThread();
+        if (args.Contains("--attachments")) AddPreviewAttachments(window.Model);
         if (args.Contains("--workspace")) window.ShowWorkspace(true);
         var render = Array.IndexOf(args, "--render");
         if (render >= 0)
@@ -50,6 +51,19 @@ public partial class App : Application
             Shutdown(); return;
         }
         window.Show();
+    }
+
+    // Render-only sample chips: preview admits nothing, so these bypass staging and are never uploaded.
+    private static void AddPreviewAttachments(WorkspaceModel model)
+    {
+        var pixels = new byte[64 * 48 * 4];
+        for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = 199; pixels[i + 1] = (byte)(115 + i % 97); pixels[i + 2] = 77; pixels[i + 3] = 255; }
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(64, 48, 96, 96, PixelFormats.Bgra32, null, pixels, 64 * 4)));
+        using var png = new MemoryStream(); encoder.Save(png);
+        model.Attachments.Add(new(new Claudexor.Client.PendingAttachment("image", "image/png", "composer-layout.png", png.ToArray())));
+        model.Attachments.Add(new(new Claudexor.Client.PendingAttachment("file", "text/markdown", "FEATURE-ROADMAP.sv.md", new byte[18_400])));
+        model.AttachmentNotice = "Skipped spec.pdf: codex does not accept file application/pdf.";
     }
 
     private static System.Windows.Controls.Border PopupSurface(UIElement child)
